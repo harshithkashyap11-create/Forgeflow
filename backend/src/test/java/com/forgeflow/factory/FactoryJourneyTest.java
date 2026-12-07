@@ -170,7 +170,7 @@ class FactoryJourneyTest {
     }
 
     private Map<String, Object> receipt(String material, int units) {
-        return Map.of("material", material, "origin", "TEST-" + material, "lengthMm", 6000, "units", units, "unitCost", 600);
+        return Map.of("material", material, "origin", "TEST-" + material, "lengthMm", 6000, "units", units, "unitCost", 600, "receiptReference", "RECEIPT-" + material);
     }
 
     private long field(ResultActions response, String field) throws Exception {

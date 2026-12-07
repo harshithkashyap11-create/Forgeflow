@@ -63,7 +63,7 @@
             <resource>
                 <directory>../database/migrations</directory>
                 <targetPath>db/migrations</targetPath>
-                <includes><include>V00*.sql</include></includes>
+                <includes><include>V*.sql</include></includes>
             </resource>
             <resource>
                 <directory>../frontend/dist</directory>

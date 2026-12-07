@@ -1,6 +1,6 @@
 # Oracle integration verification
 
-This workflow is prepared but has **not been executed against Oracle** in this environment. H2 checks do not establish Oracle behavior. It uses the existing SQL scripts, Oracle JDBC driver, Maven and SQL*Plus or SQLcl; no migration framework or container dependency is required.
+On 7 December 2026 a disposable Oracle AI Database Free instance passed the fresh version 10 install, the version 3, 5 and 9 upgrades, and all seven opt-in transaction tests. These include the concurrent receipt retry and payload conflict. The v9 fixture had an active New York production clock at 2024-11-03 00:30 and 123 accumulated seconds. The upgraded application migrated that clock to 2024-11-03 04:30 UTC with the accumulated time preserved. Backup and restore remain separate acceptance checks. It uses the existing SQL scripts, Oracle JDBC driver, Maven and SQL*Plus or SQLcl; no migration framework or container dependency is required.
 
 ## Isolation and credentials
 
@@ -23,6 +23,17 @@ Start SQL*Plus or SQLcl from the project's `database/` directory and connect int
 2. In `FF_TEST_V3`, run `@verification/check-v3-upgrade.sql`. It creates a representative version 3 schema with an account, assignment and audit record, runs the existing version 3 upgrade, and asserts their values and history survive.
 3. In `FF_TEST_V5`, run `@verification/check-v5-upgrade.sql`. It creates version 5 using the original versioned scripts, adds a fictional planned order, reserved unit, plan, cuts and movement, upgrades it, and checks those commitments and the legacy account and assignment. The version 5 fixture intentionally does not use the current fresh-install entry point, which already applies later versions.
 4. Reconnect to each upgraded schema and run `@verification/reconcile.sql` with writers stopped. It checks selected stock movement, length, material value, return and financial-reversal invariants. The checks are assertions over the current rows, not a full accounting audit or proof of every historical workflow.
+
+To verify version 9 with a live clock, install revision `d9e01df` and its demo seed in a separate empty disposable schema. Before starting the application, insert a legacy clock for the demo assignment:
+
+```sql
+INSERT INTO production_runs (assignment_id, active_since, active_seconds)
+SELECT id, TIMESTAMP '2024-11-03 00:30:00', 123
+FROM assignments WHERE work_order='CUT-1042';
+COMMIT;
+```
+
+Run `@upgrade-from-v9.sql` from the current database directory. Start the upgraded application with `FORGEFLOW_FACTORY_ZONE=America/New_York` and check that the production run has `active_epoch=1730608200`, `active_since IS NULL` and `active_seconds=123`.
 
 Oracle DDL commits implicitly. A failed script may leave a partial schema. Do not rerun it blindly: inspect the failure and recreate the **disposable** schema before retrying. The scripts create no production rollback mechanism. A real deployment needs a backup and an operator-reviewed recovery plan.
 

@@ -7,6 +7,7 @@ import com.forgeflow.factorytime.FactoryTime;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,6 +34,7 @@ class FactoryStore {
     }
 
     Timestamp now() { return time.now(); }
+    Instant nowInstant() { return time.nowInstant(); }
     String zone() { return time.zone(); }
 
     void audit(String actor, String action, String subject, String detail) {

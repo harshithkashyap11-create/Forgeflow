@@ -15,10 +15,11 @@ Run SQL*Plus or SQLcl **from the project's database directory** with the applica
 | 7 | `migrations/V007__stock_returns.sql` |
 | 8 | `migrations/V008__assignment_instants.sql` |
 | 9 | `migrations/V009__material_receipts.sql` |
+| 10 | `migrations/V010__production_clock_instants.sql` |
 
 For an empty schema run `@install.sql`. It adds the one factory lock row and records the applied versions in `forgeflow_schema_history`. The optional `@demo.sql` adds known fictional passwords and records. Use it only immediately after a disposable install.
 
-For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 9). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
+For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 10). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
 
 Verify with:
 
@@ -27,7 +28,7 @@ SELECT version_no, description, installed_at FROM forgeflow_schema_history ORDER
 SELECT factory_id, planning_version FROM factory_planning_state;
 ```
 
-For a schema already at version 5, 6, 7 or 8, stop writers, back up, and run the corresponding `@upgrade-from-v5.sql`, `@upgrade-from-v6.sql`, `@upgrade-from-v7.sql` or `@upgrade-from-v8.sql` once. Inspect the schema history and take a backup first. These new migrations have not yet been run against Oracle.
+For a schema already at version 5, 6, 7, 8 or 9, stop writers, back up, and run the corresponding `@upgrade-from-v5.sql`, `@upgrade-from-v6.sql`, `@upgrade-from-v7.sql`, `@upgrade-from-v8.sql` or `@upgrade-from-v9.sql` once. Inspect the schema history and take a backup first.
 
 Oracle DDL commits implicitly. If a script stops partway, inspect the schema and ledger before applying any further DDL. Restore the stopped factory from its backup or reconcile the schema with an operator-reviewed forward repair. Do not repeat a partially applied script blindly. Version 4 adds new data that cannot be dropped without losing its history.
 
@@ -54,13 +55,13 @@ java -Dloader.main=com.forgeflow.auth.BootstrapManager \
 
 The manager can then provision other accounts from **Factory setup**. Keep any demo schemas and passwords separate from persistent factory records.
 
-Schedule and repair previews use the existing planning version, assignments and audit tables; scheduling previews themselves add no schema version or migration. Previews are temporary application memory, not durable database records. Oracle installation, upgrades and separate-transaction behavior still require verification against a real Oracle instance; H2 tests do not prove Oracle semantics.
+Schedule and repair previews use the existing planning version, assignments and audit tables; scheduling previews themselves add no schema version or migration. Previews are temporary application memory, not durable database records. See the Oracle verification guide for executed checks and remaining coverage.
 
-## Legacy assignment timestamp preflight (preparation only)
+## Legacy assignment and production times
 
-The assignment instant migration checks active production clock timestamps under the planning lock before it writes migrated assignment instants. If an active clock falls in an ambiguous or nonexistent factory-local time, migration stops and requires operator review. This check does not migrate production clocks or establish elapsed-time accuracy across time-zone transitions. Oracle behavior still requires verification.
+On startup, the application takes the planning lock and converts missing assignment instants and legacy active starts from the configured historical factory zone. It records execution start times as epoch seconds and accumulates elapsed time by subtracting instants. Paused and completed runs retain their recorded totals. When a legacy start is ambiguous, nonexistent or subsecond, all data changes in that migration transaction roll back. This also applies when assignment instants were populated before the version 10 upgrade. Oracle schema changes have their own commit boundary.
 
-Before designing or running a future instant migration, stop all writers and take a backup. Establish the IANA zone that was actually used for the legacy data; the current setting is not proof that it was always the same. With the Oracle connection environment above and a JDK 21, build the application and run:
+Before upgrading, stop all writers, back up the schema, and establish the zone used for the legacy records. If the application reports an ambiguous active clock, use reliable operational evidence to establish its exact instant and resolve it in a reviewed maintenance transaction. An operator who establishes the correct UTC start can set `active_epoch` and clear `active_since` together for the affected assignment. Preserve its accumulated `active_seconds`; that is the time from earlier completed intervals. With the Oracle connection environment above and a JDK 21, build the application and run:
 
 ```sh
 (cd backend && ./mvnw -DskipTests package)
@@ -73,6 +74,6 @@ This reads each assignment start and end without changing rows. It reports endpo
 
 The return ledger is authoritative alongside the stock status: `stock_units.status='AVAILABLE'` alone includes returned units; exclude IDs present in `stock_returns` when calculating on-hand or available inventory. A return carries the entire original unit cost, not a supplier refund. Financial entries use fixed-precision signed amounts, globally unique original references and a unique reversal link; payments do not affect modeled contribution.
 
-Version 9 records optional receipt references independently of material lots. Reusing a reference with identical details returns the original stock IDs. Different details are rejected. The browser supplies a reference for each receipt; legacy API clients that omit it retain their previous behavior and must be updated to send one to obtain retry protection. Run `@upgrade-from-v8.sql` for a version 8 Oracle schema after the usual backup and writer shutdown. Oracle installation and upgrade scripts remain unverified against a live Oracle database.
+Every new `POST /api/v1/factory/stock` requires a unique `receiptReference`, independent of the supplier lot in `origin`. API clients must persist the reference and original payload before submission and reuse both on retry. Omitting the reference returns HTTP 400 before stock changes. A changed payload for an existing reference returns HTTP 409. Replaying a matching payload returns the original first stock ID and unit count. The warehouse form keeps a pending submission per signed-in account and browser origin and clears it on acknowledgement. Historical receipts without a reference remain valid stock; there is no safe way to infer their operation identities. Reconcile an unacknowledged historical delivery against the ledger before resubmitting it with a new reference.
 
 See [Oracle integration verification](ORACLE_VERIFICATION.md) for isolated fresh-install and upgrade checks, transaction tests and read-only reconciliation assertions.

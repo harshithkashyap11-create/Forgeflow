@@ -16,3 +16,6 @@ COMMIT;
 @@V009__material_receipts.sql
 INSERT INTO forgeflow_schema_history(version_no,description) VALUES (9,'Idempotent material receipts');
 COMMIT;
+@@V010__production_clock_instants.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (10,'Production execution clock instants');
+COMMIT;

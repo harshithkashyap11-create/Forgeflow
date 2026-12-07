@@ -1,6 +1,7 @@
 package com.forgeflow.factorytime;
 
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,8 +16,10 @@ public class FactoryTime {
     }
 
     public Timestamp now() {
-        return Timestamp.valueOf(LocalDateTime.now(zone).withNano(0));
+        return Timestamp.valueOf(local(nowInstant()).withNano(0));
     }
+
+    public Instant nowInstant() { return Instant.now(); }
 
     public String zone() { return zone.getId(); }
     public java.time.ZoneId zoneId() { return zone; }

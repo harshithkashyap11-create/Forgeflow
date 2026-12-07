@@ -39,6 +39,83 @@ function Form({ children, label, busy, onSave }) {
   </form>;
 }
 
+function ReceiptPanel({ username, request, run, pending, load }) {
+  const storageKey = `forgeflow.pendingReceipt.${username}`;
+  const readReceipt = () => JSON.parse(localStorage.getItem(storageKey));
+  const [receipt, setReceipt] = useState(null);
+
+  useEffect(() => {
+    const restore = () => {
+      try {
+        setReceipt(JSON.parse(localStorage.getItem(storageKey)));
+      } catch {
+        // Submission reports storage errors before contacting the server.
+      }
+    };
+    restore();
+    const onStorage = (event) => {
+      if (event.key === storageKey) restore();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [storageKey]);
+
+  function submit(values) {
+    return run(async () => {
+      const reserveReceipt = () => {
+        const existing = readReceipt();
+        if (existing) return existing;
+        if (!values) throw new Error("This receipt has already been acknowledged. Refresh stock before continuing.");
+        const payload = { ...values, receiptReference: crypto.randomUUID(),
+          lengthMm: whole(values.lengthMm), units: whole(values.units), unitCost: asMoney(values.unitCost) };
+        localStorage.setItem(storageKey, JSON.stringify(payload));
+        return payload;
+      };
+      let payload;
+      try {
+        payload = navigator.locks
+          ? await navigator.locks.request(storageKey, reserveReceipt)
+          : reserveReceipt();
+      } catch (failure) {
+        if (!values) throw failure;
+        throw new Error("The receipt could not be saved in this browser. Enable site storage and try again.");
+      }
+      setReceipt(payload);
+      const clearReceipt = () => {
+        if (readReceipt()?.receiptReference === payload.receiptReference) localStorage.removeItem(storageKey);
+        setReceipt(readReceipt());
+      };
+
+      let result;
+      try {
+        result = await request("/factory/stock", { method: "POST", body: JSON.stringify(payload) });
+      } catch (failure) {
+        if (failure.status === 400) clearReceipt();
+        throw failure;
+      }
+      if (!Number.isInteger(result.firstStockId) || result.units !== payload.units) {
+        throw new Error("Receipt confirmation was incomplete. Retry the pending receipt.");
+      }
+      clearReceipt();
+      await load();
+      return result;
+    }, "Material received.");
+  }
+
+  return <Panel title="Receive material">
+    {receipt ? <>
+      <p>Receipt awaiting confirmation for lot {receipt.origin} · {receipt.units} × {receipt.lengthMm} mm · {receipt.material}.</p>
+      <Action busy={pending} onClick={() => submit(null)}>Retry pending receipt</Action>
+    </> : <Form label="Receive stock" busy={pending} onSave={submit}>
+      <Field label="Material code" name="material" value="AL-30" maxLength="40" />
+      <Field label="Supplier lot reference" name="origin" maxLength="100" />
+      <Field label="Unit length (mm)" name="lengthMm" type="number" min="1" max="1000000" value="6000" />
+      <Field label="Stock units" name="units" type="number" min="1" max="200" value="2" />
+      <Field label="Cost per unit (INR)" name="unitCost" type="number" min="0" step="0.01" value="600" />
+    </Form>}
+  </Panel>;
+}
+
 function ScheduleFields({ options, suggestion, initial }) {
   const start = (suggestion?.start || initial?.scheduledStart || "2027-01-12T11:00:00").slice(0, 16);
   const end = (suggestion?.end || initial?.scheduledEnd || "2027-01-12T12:00:00").slice(0, 16);
@@ -123,7 +200,6 @@ export default function FactoryWorkspace({ auth, request }) {
   const [financialHistory, setFinancialHistory] = useState({});
   const [suggestion, setSuggestion] = useState(null);
   const [scheduleDraft, setScheduleDraft] = useState(null);
-  const [receiptReference, setReceiptReference] = useState(() => crypto.randomUUID());
 
   async function load() {
     setData(await request("/factory"));
@@ -267,20 +343,7 @@ export default function FactoryWorkspace({ auth, request }) {
     </>}
 
     {data && tab === "Stock" && <>
-      {receiving && <Panel title="Receive material">
-        <Form label="Receive stock" busy={pending} onSave={async (v) => {
-          const result = await post("/stock", { ...v, receiptReference,
-            lengthMm: whole(v.lengthMm), units: whole(v.units), unitCost: asMoney(v.unitCost),
-          }, "Material received.");
-          if (result) setReceiptReference(crypto.randomUUID());
-        }}>
-          <Field label="Material code" name="material" value="AL-30" maxLength="40" />
-          <Field label="Lot or receipt reference" name="origin" maxLength="100" />
-          <Field label="Unit length (mm)" name="lengthMm" type="number" min="1" max="1000000" value="6000" />
-          <Field label="Stock units" name="units" type="number" min="1" max="200" value="2" />
-          <Field label="Cost per unit (INR)" name="unitCost" type="number" min="0" step="0.01" value="600" />
-        </Form>
-      </Panel>}
+      {receiving && <ReceiptPanel username={auth.username} request={request} run={run} pending={pending} load={load} />}
       <Panel title="Traceable stock">
         {data.stock.length ? <ul className="factory-list">{data.stock.map((unit) => <li key={unit.id}>
           #{unit.id} · {unit.material} · {unit.lengthMm} mm · {status(unit.status)} · Lot {unit.origin}

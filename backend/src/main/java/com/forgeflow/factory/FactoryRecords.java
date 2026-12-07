@@ -12,11 +12,7 @@ final class FactoryRecords {
     record Enquiry(String customer, String material, int lengthMm, int quantity) {}
     record Quote(BigDecimal sellingPrice, BigDecimal estimatedCost) {}
     record StockReturn(String reference, String reason) {}
-    record Receipt(String material, String origin, int lengthMm, int units, BigDecimal unitCost, String receiptReference) {
-        Receipt(String material, String origin, int lengthMm, int units, BigDecimal unitCost) {
-            this(material, origin, lengthMm, units, unitCost, null);
-        }
-    }
+    record Receipt(String material, String origin, int lengthMm, int units, BigDecimal unitCost, String receiptReference) {}
     record Proposal(List<Long> orderIds, int kerfMm, StockCutting.Strategy strategy) {}
     record Compare(Proposal proposal, Long excludedStockId, Long currentPlanId) {}
     record PlanningInput(long version, List<Order> orders, List<StockCutting.Unit> stock) {}

@@ -12,10 +12,10 @@ BEGIN
   END IF;
 END;
 /
-@@../prototype_schema.sql
-@@../workforce_migration.sql
-@@../account_migration.sql
-@@../prototype_seed.sql
+@prototype_schema.sql
+@workforce_migration.sql
+@account_migration.sql
+@prototype_seed.sql
 INSERT INTO employee_accounts (username,employee_id,password_hash,role,enabled)
 VALUES ('legacy-check',1,'fictional-hash','SUPERVISOR',1);
 INSERT INTO assignment_audit (assignment_id,work_order,actor,action,recorded_at)

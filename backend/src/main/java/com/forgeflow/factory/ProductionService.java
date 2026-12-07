@@ -2,8 +2,6 @@ package com.forgeflow.factory;
 
 import com.forgeflow.assignments.AssignmentRequest;
 import com.forgeflow.assignments.AssignmentService;
-import java.sql.Timestamp;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -93,12 +91,12 @@ class ProductionService {
         actor.require(actor.employeeId() == job.employeeId());
         state(store.jdbc.queryForObject("SELECT COUNT(*) FROM factory_plans WHERE work_order=?",
             Integer.class, job.workOrder()) == 1, "This assignment predates the production workflow.");
-        Timestamp now = store.now();
+        long now = store.nowInstant().getEpochSecond();
         String next = switch (action) {
             case "start" -> {
                 state("ASSIGNED".equals(job.status()), "Only an assigned job can start.");
                 validateActiveResources(job);
-                store.jdbc.update("INSERT INTO production_runs (assignment_id,active_since) VALUES (?,?)", id, now);
+                store.jdbc.update("INSERT INTO production_runs (assignment_id,active_epoch) VALUES (?,?)", id, now);
                 yield "IN_PROGRESS";
             }
             case "pause" -> {
@@ -109,7 +107,7 @@ class ProductionService {
             case "resume" -> {
                 state("PAUSED".equals(job.status()), "Only paused work can resume.");
                 validateActiveResources(job);
-                store.jdbc.update("UPDATE production_runs SET active_since=? WHERE assignment_id=?", now, id);
+                store.jdbc.update("UPDATE production_runs SET active_epoch=? WHERE assignment_id=?", now, id);
                 yield "IN_PROGRESS";
             }
             case "complete" -> {
@@ -172,11 +170,10 @@ class ProductionService {
             "The employee or machine already has started or paused work.");
     }
 
-    private void stopClock(long id, Timestamp now) {
-        Timestamp start = store.jdbc.queryForObject("SELECT active_since FROM production_runs WHERE assignment_id=?",
-            Timestamp.class, id);
-        long seconds = Math.max(0, Duration.between(start.toLocalDateTime(), now.toLocalDateTime()).getSeconds());
-        store.jdbc.update("UPDATE production_runs SET active_seconds=active_seconds+?,active_since=NULL WHERE assignment_id=?", seconds, id);
+    private void stopClock(long id, long now) {
+        Long start = store.jdbc.queryForObject("SELECT active_epoch FROM production_runs WHERE assignment_id=?", Long.class, id);
+        state(start != null && now >= start, "The production clock requires operator review.");
+        store.jdbc.update("UPDATE production_runs SET active_seconds=active_seconds+?,active_epoch=NULL WHERE assignment_id=?", now - start, id);
     }
 
     private void assignmentAudit(Job job, String username, String action) {

@@ -38,7 +38,7 @@ abstract class FactoryTransactionVerification {
         return id;
     }
     long receive(String material, int count) {
-        return ((Number)inventory.receive("manager",new Receipt(material,"TEST-"+tag,6000,count,new BigDecimal("600.00"))).get("firstStockId")).longValue();
+        return ((Number)inventory.receive("manager",new Receipt(material,"TEST-"+tag,6000,count,new BigDecimal("600.00"),"RECEIPT-"+tag+"-"+material)).get("firstStockId")).longValue();
     }
     long propose(long order) {
         var request = new Proposal(List.of(order),3,StockCutting.Strategy.FIRST_FIT);
@@ -50,6 +50,25 @@ abstract class FactoryTransactionVerification {
         try { inventory.approve("manager",plan); return true; }
         catch (ResponseStatusException expected) { return false; }
     }
+    @Test void receiptReplayCommitsExactlyOneSetOfUnits() throws Exception {
+        String material = "R" + tag;
+        var receipt = new Receipt(material, "LOT-" + tag, 6000, 2, new BigDecimal("600.00"), "OP-" + tag);
+        var gate = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<java.util.Map<String, Object>> submit = () -> {
+                gate.await();
+                return inventory.receive("manager", receipt);
+            };
+            var first = pool.submit(submit);
+            var retry = pool.submit(submit);
+            gate.countDown();
+            assertThat(first.get(20, TimeUnit.SECONDS)).isEqualTo(retry.get(20, TimeUnit.SECONDS));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM stock_units WHERE material=?", Integer.class, material)).isEqualTo(2);
+        var changed = new Receipt(material, receipt.origin(), 6000, 1, receipt.unitCost(), receipt.receiptReference());
+        assertThatThrownBy(() -> inventory.receive("manager", changed)).isInstanceOf(ResponseStatusException.class);
+    }
+
     @Test void competingReservationsCommitOnceAndReleaseReconciles() throws Exception {
         String material="V"+tag;
         long a=order(material,3000,1), b=order(material,3000,1), stock=receive(material,1);

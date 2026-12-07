@@ -19,6 +19,12 @@ class StockReturnTest {
     private org.springframework.test.web.servlet.ResultActions send(String who, String path, Object data) throws Exception {
         return mvc.perform(post("/api/v1/factory"+path).with(httpBasic(who,"forgeflow-demo")).with(csrf()).contentType("application/json").content(json.writeValueAsBytes(data)));
     }
+    @Test void missingReceiptIdentityCannotChangeStock() throws Exception {
+        var receipt = Map.of("material", "NOIDENTITY", "origin", "SHARED-LOT", "lengthMm", 6000,
+            "units", 2, "unitCost", "600.00");
+        send("inventory", "/stock", receipt).andExpect(status().isBadRequest());
+        org.assertj.core.api.Assertions.assertThat(store.available("NOIDENTITY")).isEmpty();
+    }
     @Test void receiptRetryUsesSameStockAndRejectsChangedPayload() throws Exception {
         var receipt = Map.of("material", "RETRY", "origin", "SHARED-LOT", "lengthMm", 6000,
             "units", 2, "unitCost", "600.00", "receiptReference", "RECEIPT-RETRY-1");
@@ -46,7 +52,7 @@ class StockReturnTest {
         }
     }
     @Test void returnedReceiptIsRemovedOnceFromAvailableStock() throws Exception {
-        var receipt = send("inventory", "/stock", Map.of("material","RETURNTEST","origin","LOT-RETURN","lengthMm",6000,"units",1,"unitCost","600.00")).andExpect(status().isCreated()).andReturn();
+        var receipt = send("inventory", "/stock", Map.of("material","RETURNTEST","origin","LOT-RETURN","lengthMm",6000,"units",1,"unitCost","600.00","receiptReference","RETURN-RECEIPT-1")).andExpect(status().isCreated()).andReturn();
         long id=json.readTree(receipt.getResponse().getContentAsString()).get("firstStockId").asLong();
         var body=Map.of("reference","RETURN-1","reason","Wrong specification");
         send("sales", "/stock/"+id+"/return", body).andExpect(status().isForbidden());
