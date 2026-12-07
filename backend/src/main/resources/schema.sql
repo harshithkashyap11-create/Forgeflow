@@ -43,3 +43,9 @@ CREATE TABLE assignment_audit (
     action VARCHAR(30) NOT NULL,
     recorded_at TIMESTAMP NOT NULL
 );
+CREATE TABLE workforce_audit (
+    actor VARCHAR(100) NOT NULL,
+    action VARCHAR(30) NOT NULL,
+    resource_id BIGINT NOT NULL,
+    recorded_at TIMESTAMP NOT NULL
+);

@@ -47,6 +47,7 @@ class SecurityConfig {
                         }))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/", "/index.html", "/assets/**", "/favicon.svg", "/api/v1/health").permitAll()
+                        .requestMatchers("/api/v1/workforce", "/api/v1/workforce/**").hasRole("MANAGER")
                         .requestMatchers("/api/v1/assignments", "/api/v1/assignments/**",
                                 "/api/v1/cutting-plans/**").hasAnyRole("MANAGER", "SUPERVISOR")
                         .requestMatchers("/api/**").authenticated()

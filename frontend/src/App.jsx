@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 const API = "/api/v1";
 const formatDate = (value) =>
@@ -130,6 +130,7 @@ function App() {
               <span>Cutting planner</span>
               <span className="nav-arrow">↗</span>
             </button>
+            {auth.role === "MANAGER" && <button className={page === "workforce" ? "nav-item active" : "nav-item"} onClick={() => setPage("workforce")}>Factory setup</button>}
           </nav>
         )}
         <div className="sidebar-bottom">
@@ -172,6 +173,8 @@ function App() {
               supervisors.
             </p>
           </div>
+        ) : page === "workforce" && auth.role === "MANAGER" ? (
+          <Workforce request={request} />
         ) : page === "assignments" ? (
           <Assignments request={request} />
         ) : (
@@ -358,6 +361,15 @@ function Assignments({ request }) {
     }
   }
   const suggested = result?.data?.suggestedStart;
+  const conflictItems = (result?.data?.conflicts || [])
+    .map((c) =>
+      typeof c === "string"
+        ? c
+        : c.workOrder
+          ? `${c.workOrder}${c.scheduledStart ? ` · ${time(c.scheduledStart)}–${time(c.scheduledEnd)}` : ""}`
+          : c.message || "Existing assignment",
+    )
+    .filter((text) => text && text !== result?.message);
   return (
     <div className="content">
       <div className="page-heading">
@@ -426,24 +438,29 @@ function Assignments({ request }) {
             <p className="empty-state">Loading schedule…</p>
           ) : dayRows.length ? (
             <div className="schedule-list">
-              {dayRows.map((a) => (
-                <div className="schedule-row" key={a.id}>
-                  <div className="schedule-time">
-                    <strong>{time(a.scheduledStart)}</strong>
-                    <span>{time(a.scheduledEnd)}</span>
-                  </div>
-                  <div className="job-block">
-                    <span className="job-line" />
-                    <div>
-                      <strong>{a.workOrder}</strong>
-                      <small>Assigned production work</small>
+              {dayRows.map((a) => {
+                const machineName = options?.machines?.find(
+                  (m) => String(m.id) === String(a.machineId),
+                )?.name;
+                return (
+                  <div className="schedule-row" key={a.id}>
+                    <div className="schedule-time">
+                      <strong>{time(a.scheduledStart)}</strong>
+                      <span>{time(a.scheduledEnd)}</span>
                     </div>
+                    <div className="job-block">
+                      <span className="job-line" />
+                      <div>
+                        <strong>{a.workOrder}</strong>
+                        <small>{machineName || "Assigned production work"}</small>
+                      </div>
+                    </div>
+                    <span className="confirmed">
+                      <span /> CONFIRMED
+                    </span>
                   </div>
-                  <span className="confirmed">
-                    <span /> CONFIRMED
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="empty-state">
@@ -478,7 +495,7 @@ function Assignments({ request }) {
             id="assignment-form"
             onSubmit={(e) => {
               e.preventDefault();
-              submit(e.nativeEvent.submitter?.value === "check");
+              submit(true);
             }}
           >
             <div className="field">
@@ -573,14 +590,10 @@ function Assignments({ request }) {
                       : "All set"}
                 </strong>
                 <p>{result.message}</p>
-                {result.data?.conflicts?.length > 0 && (
+                {conflictItems.length > 0 && (
                   <ul>
-                    {result.data.conflicts.map((c, i) => (
-                      <li key={i}>
-                        {typeof c === "string"
-                          ? c
-                          : `${c.workOrder || c.message || "Existing assignment"} ${c.scheduledStart ? `· ${time(c.scheduledStart)}–${time(c.scheduledEnd)}` : ""}`}
-                      </li>
+                    {conflictItems.map((item, i) => (
+                      <li key={i}>{item}</li>
                     ))}
                   </ul>
                 )}
@@ -609,8 +622,13 @@ function Assignments({ request }) {
             )}
             <button
               className="btn primary-btn w-100"
-              type="submit"
+              type="button"
               disabled={pending || loading || !form.workOrder}
+              onClick={(e) => {
+                if (e.currentTarget.form?.reportValidity()) {
+                  submit(false);
+                }
+              }}
             >
               {pending ? "Working…" : "Confirm assignment"} <span>→</span>
             </button>
@@ -632,6 +650,7 @@ function Assignments({ request }) {
 function Cutting({ request }) {
   const [stock, setStock] = useState("6000");
   const [kerf, setKerf] = useState("3");
+  const nextRowId = useRef(3);
   const [rows, setRows] = useState([
     { id: 1, orderReference: "ORD-1041", lengthMm: "3400", quantity: "3" },
     { id: 2, orderReference: "ORD-1042", lengthMm: "2500", quantity: "3" },
@@ -642,6 +661,7 @@ function Cutting({ request }) {
   function change(id, key, value) {
     setRows(rows.map((r) => (r.id === id ? { ...r, [key]: value } : r)));
     setResult(null);
+    setError("");
   }
   async function generate(e) {
     e.preventDefault();
@@ -709,6 +729,7 @@ function Cutting({ request }) {
                   onChange={(e) => {
                     setStock(e.target.value);
                     setResult(null);
+                    setError("");
                   }}
                   required
                 />
@@ -728,6 +749,7 @@ function Cutting({ request }) {
                   onChange={(e) => {
                     setKerf(e.target.value);
                     setResult(null);
+                    setError("");
                   }}
                   required
                 />
@@ -745,13 +767,14 @@ function Cutting({ request }) {
                   setRows([
                     ...rows,
                     {
-                      id: crypto.randomUUID(),
+                      id: nextRowId.current++,
                       orderReference: "",
                       lengthMm: "",
                       quantity: "1",
                     },
                   ]);
                   setResult(null);
+                  setError("");
                 }}
               >
                 + Add row
@@ -820,6 +843,7 @@ function Cutting({ request }) {
                     onClick={() => {
                       setRows(rows.filter((x) => x.id !== r.id));
                       setResult(null);
+                      setError("");
                     }}
                   >
                     ×
@@ -882,58 +906,71 @@ function Cutting({ request }) {
                 </span>
               </div>
               <div className="bars-list">
-                {result.bars.map((bar, index) => (
-                  <div className="bar-row" key={index}>
-                    <div className="bar-label">
-                      <strong>BAR {String(index + 1).padStart(2, "0")}</strong>
-                      <span>
-                        {mm(bar.usedLengthMm)} mm used <b> / </b>{" "}
-                        {mm(bar.remainingLengthMm)} mm unused
-                      </span>
-                    </div>
-                    <div
-                      className="bar-visual"
-                      aria-label={`Bar ${index + 1}: ${bar.pieces.map((p) => `${p.orderReference}, ${p.lengthMm} millimetres`).join("; ")}; ${bar.remainingLengthMm} millimetres unused`}
-                    >
-                      {bar.pieces.map((piece, i) => (
-                        <div
-                          key={i}
-                          className={`piece piece-${i % 3}`}
-                          style={{
-                            width: `${(piece.lengthMm / result.stockLengthMm) * 100}%`,
-                          }}
-                          title={`${piece.orderReference}: ${piece.lengthMm} mm`}
-                        >
-                          <span>{mm(piece.lengthMm)}</span>
-                        </div>
-                      ))}
-                      <div
-                        className="kerf-segment"
-                        style={{
-                          width: `${((bar.usedLengthMm - bar.pieces.reduce((sum, p) => sum + p.lengthMm, 0)) / result.stockLengthMm) * 100}%`,
-                        }}
-                        title="Kerf loss"
-                      />
-                      <div className="waste" style={{ flex: 1 }} />
-                    </div>
-                    <div className="piece-legend">
-                      {bar.pieces.map((p, i) => (
-                        <span key={i}>
-                          <i className={`swatch swatch-${i % 3}`} />
-                          {p.orderReference} · {mm(p.lengthMm)} mm
+                {result.bars.map((bar, index) => {
+                  const barKerfMm =
+                    bar.usedLengthMm -
+                    bar.pieces.reduce((sum, p) => sum + p.lengthMm, 0);
+                  return (
+                    <div className="bar-row" key={index}>
+                      <div className="bar-label">
+                        <strong>BAR {String(index + 1).padStart(2, "0")}</strong>
+                        <span>
+                          {mm(bar.usedLengthMm)} mm used <b> / </b>{" "}
+                          {mm(bar.remainingLengthMm)} mm unused
                         </span>
-                      ))}
-                      <span>
-                        <i className="swatch kerf-swatch" />
-                        Kerf
-                      </span>
-                      <span>
-                        <i className="swatch waste-swatch" />
-                        Unused
-                      </span>
+                      </div>
+                      <div
+                        className="bar-visual"
+                        aria-label={`Bar ${index + 1}: ${bar.pieces.map((p) => `${p.orderReference}, ${p.lengthMm} millimetres`).join("; ")}; ${bar.remainingLengthMm} millimetres unused`}
+                      >
+                        {bar.pieces.map((piece, i) => (
+                          <div
+                            key={i}
+                            className={`piece piece-${i % 3}`}
+                            style={{
+                              width: `${(piece.lengthMm / result.stockLengthMm) * 100}%`,
+                            }}
+                            title={`${piece.orderReference}: ${piece.lengthMm} mm`}
+                          >
+                            <span>{mm(piece.lengthMm)}</span>
+                          </div>
+                        ))}
+                        {barKerfMm > 0 && (
+                          <div
+                            className="kerf-segment"
+                            style={{
+                              width: `${(barKerfMm / result.stockLengthMm) * 100}%`,
+                            }}
+                            title={`Kerf loss: ${mm(barKerfMm)} mm`}
+                          />
+                        )}
+                        {bar.remainingLengthMm > 0 && (
+                          <div className="waste" style={{ flex: 1 }} />
+                        )}
+                      </div>
+                      <div className="piece-legend">
+                        {bar.pieces.map((p, i) => (
+                          <span key={i}>
+                            <i className={`swatch swatch-${i % 3}`} />
+                            {p.orderReference} · {mm(p.lengthMm)} mm
+                          </span>
+                        ))}
+                        {barKerfMm > 0 && (
+                          <span>
+                            <i className="swatch kerf-swatch" />
+                            Kerf · {mm(barKerfMm)} mm
+                          </span>
+                        )}
+                        {bar.remainingLengthMm > 0 && (
+                          <span>
+                            <i className="swatch waste-swatch" />
+                            Unused · {mm(bar.remainingLengthMm)} mm
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               <p className="result-note">
                 Lengths are in millimetres. Kerf loss is included in used
@@ -958,5 +995,51 @@ function Cutting({ request }) {
       </div>
     </div>
   );
+}
+
+function Workforce({ request }) {
+  const [data, setData] = useState({ employees: [], machines: [] });
+  const [employee, setEmployee] = useState({ name: "", department: "Cutting", skill: "CUTTING", shiftStart: "09:00", shiftEnd: "18:00" });
+  const [machine, setMachine] = useState({ name: "", skill: "CUTTING", active: true });
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+  async function load() { setData(await request("/workforce")); }
+  useEffect(() => { load().catch(error => setMessage(error.message)); }, []);
+  async function save(event, type, values) {
+    event.preventDefault();
+    setPending(true);
+    setMessage("");
+    try {
+      await request("/workforce/" + type, { method: "POST", body: JSON.stringify(values) });
+      setMessage(type === "employees" ? "Employee added." : "Machine added.");
+      await load();
+    } catch (error) { setMessage(error.message); }
+    finally { setPending(false); }
+  }
+  return <div className="content">
+    <div className="page-heading"><h1>Factory setup</h1></div>
+    {message && <p className="notice" role="status">{message}</p>}
+    <div className="assignment-layout">
+      <section className="form-panel"><h2>Add employee</h2>
+        <form onSubmit={event => save(event, "employees", employee)}>
+          {Object.entries(employee).map(([key, value]) => <div className="field" key={key}>
+            <label htmlFor={"employee-" + key}>{({name:"Name",department:"Department",skill:"Skill",shiftStart:"Shift start",shiftEnd:"Shift end"})[key]}</label>
+            <input id={"employee-" + key} className="form-control" type={key.startsWith("shift") ? "time" : "text"} maxLength="100" required value={value} onChange={event => setEmployee({...employee, [key]: event.target.value})}/>
+          </div>)}
+          <button className="btn primary-btn" disabled={pending}>Add employee</button>
+        </form>
+        <h2>Employees</h2>
+        <ul>{data.employees.map(row => <li key={row.ID}>{row.NAME} · {row.DEPARTMENT} · {row.SKILL} · {row.SHIFT_START}–{row.SHIFT_END}</li>)}</ul>
+      </section>
+      <section className="form-panel"><h2>Add machine</h2>
+        <form onSubmit={event => save(event, "machines", machine)}>
+          <div className="field"><label htmlFor="machine-name">Name</label><input id="machine-name" className="form-control" required maxLength="100" value={machine.name} onChange={event => setMachine({...machine, name:event.target.value})}/></div>
+          <div className="field"><label htmlFor="machine-skill">Skill</label><input id="machine-skill" className="form-control" required maxLength="100" value={machine.skill} onChange={event => setMachine({...machine, skill:event.target.value})}/></div>
+          <button className="btn primary-btn" disabled={pending}>Add machine</button>
+        </form>
+        <h2>Machines</h2><ul>{data.machines.map(row => <li key={row.ID}>{row.NAME} · {row.SKILL} · {row.ACTIVE ? "Active" : "Inactive"}</li>)}</ul>
+      </section>
+    </div>
+  </div>;
 }
 export default App;

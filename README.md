@@ -29,7 +29,7 @@ Use **Open demo as manager** or sign in with `manager` or `supervisor` and the s
 
 ## Run with Oracle Database
 
-Apply [prototype_schema.sql](database/prototype_schema.sql) and then [prototype_seed.sql](database/prototype_seed.sql) in an empty application schema. The seed script adds fictional demo records. Schema setup requires tablespace quota and privileges to connect and create tables and sequences for identity columns. Ask the database administrator for an application account with those permissions for installation.
+Apply [prototype_schema.sql](database/prototype_schema.sql), [workforce_migration.sql](database/workforce_migration.sql), and then [prototype_seed.sql](database/prototype_seed.sql) in an empty application schema. The seed script adds fictional demo records. Schema setup requires tablespace quota and privileges to connect and create tables and sequences for identity columns. Ask the database administrator for an application account with those permissions for installation.
 
 Set these environment variables before starting the same backend command:
 
