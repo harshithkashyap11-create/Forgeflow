@@ -123,6 +123,7 @@ export default function FactoryWorkspace({ auth, request }) {
   const [financialHistory, setFinancialHistory] = useState({});
   const [suggestion, setSuggestion] = useState(null);
   const [scheduleDraft, setScheduleDraft] = useState(null);
+  const [receiptReference, setReceiptReference] = useState(() => crypto.randomUUID());
 
   async function load() {
     setData(await request("/factory"));
@@ -267,9 +268,12 @@ export default function FactoryWorkspace({ auth, request }) {
 
     {data && tab === "Stock" && <>
       {receiving && <Panel title="Receive material">
-        <Form label="Receive stock" busy={pending} onSave={(v) => post("/stock", { ...v,
-          lengthMm: whole(v.lengthMm), units: whole(v.units), unitCost: asMoney(v.unitCost),
-        }, "Material received.")}>
+        <Form label="Receive stock" busy={pending} onSave={async (v) => {
+          const result = await post("/stock", { ...v, receiptReference,
+            lengthMm: whole(v.lengthMm), units: whole(v.units), unitCost: asMoney(v.unitCost),
+          }, "Material received.");
+          if (result) setReceiptReference(crypto.randomUUID());
+        }}>
           <Field label="Material code" name="material" value="AL-30" maxLength="40" />
           <Field label="Lot or receipt reference" name="origin" maxLength="100" />
           <Field label="Unit length (mm)" name="lengthMm" type="number" min="1" max="1000000" value="6000" />

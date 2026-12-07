@@ -31,12 +31,29 @@ class InventoryPlanningService {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.operations("Inventory"));
+        String reference = input.receiptReference() == null ? null : text(input.receiptReference(), 100, "a receipt reference");
+        if (reference != null) {
+            var existing = store.jdbc.queryForList("SELECT material, origin_ref, length_mm, units, unit_cost, first_stock_id FROM material_receipts WHERE receipt_ref=?", reference);
+            if (!existing.isEmpty()) {
+                var row = existing.getFirst();
+                state(material.equals(row.get("MATERIAL")) && origin.equals(row.get("ORIGIN_REF"))
+                    && ((Number) row.get("LENGTH_MM")).intValue() == input.lengthMm()
+                    && ((Number) row.get("UNITS")).intValue() == input.units()
+                    && cost.compareTo((BigDecimal) row.get("UNIT_COST")) == 0,
+                    "This receipt reference was already used for different material details.");
+                return Map.of("firstStockId", ((Number) row.get("FIRST_STOCK_ID")).longValue(), "units", input.units());
+            }
+        }
         long first = store.nextStock();
         for (long id = first; id < first + input.units(); id++) {
             store.jdbc.update("""
                 INSERT INTO stock_units (id,material,origin_ref,length_mm,cost,status) VALUES (?,?,?,?,?,'AVAILABLE')
                 """, id, material, origin, input.lengthMm(), cost);
             store.movement(id, null, "RECEIPT", username);
+        }
+        if (reference != null) {
+            store.jdbc.update("INSERT INTO material_receipts (receipt_ref,material,origin_ref,length_mm,units,unit_cost,first_stock_id) VALUES (?,?,?,?,?,?,?)",
+                reference, material, origin, input.lengthMm(), input.units(), cost, first);
         }
         store.audit(username, "MATERIAL_RECEIVED", origin, input.units() + " units of " + material + ", starting with " + first);
         store.lock.incrementVersion();

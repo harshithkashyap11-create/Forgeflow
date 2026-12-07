@@ -13,10 +13,12 @@ Run SQL*Plus or SQLcl **from the project's database directory** with the applica
 | 5 | `migrations/V005__factory_catalog_data.sql` |
 | 6 | `migrations/V006__financial_ledger.sql` |
 | 7 | `migrations/V007__stock_returns.sql` |
+| 8 | `migrations/V008__assignment_instants.sql` |
+| 9 | `migrations/V009__material_receipts.sql` |
 
 For an empty schema run `@install.sql`. It adds the one factory lock row and records the applied versions in `forgeflow_schema_history`. The optional `@demo.sql` adds known fictional passwords and records. Use it only immediately after a disposable install.
 
-For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 7). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
+For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 9). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
 
 Verify with:
 
@@ -25,7 +27,7 @@ SELECT version_no, description, installed_at FROM forgeflow_schema_history ORDER
 SELECT factory_id, planning_version FROM factory_planning_state;
 ```
 
-For a schema already at version 5, stop writers, back up, and run `@upgrade-from-v5.sql` once. For a schema at version 6, use `@upgrade-from-v6.sql` once. Inspect the schema history and take a backup first. These new migrations have not yet been run against Oracle.
+For a schema already at version 5, 6, 7 or 8, stop writers, back up, and run the corresponding `@upgrade-from-v5.sql`, `@upgrade-from-v6.sql`, `@upgrade-from-v7.sql` or `@upgrade-from-v8.sql` once. Inspect the schema history and take a backup first. These new migrations have not yet been run against Oracle.
 
 Oracle DDL commits implicitly. If a script stops partway, inspect the schema and ledger before applying any further DDL. Restore the stopped factory from its backup or reconcile the schema with an operator-reviewed forward repair. Do not repeat a partially applied script blindly. Version 4 adds new data that cannot be dropped without losing its history.
 
@@ -70,5 +72,7 @@ java -Dloader.main=com.forgeflow.factorytime.LegacyTimestampCheck \
 This reads each assignment start and end without changing rows. It reports endpoints in a daylight-saving gap or overlap, returns exit status 1 if any require review, 0 if none do, and 2 for setup or query errors. It does not print connection errors, which can contain credentials. Its result depends on the JDK time-zone database and the supplied historical zone. A zero status only checks individual assignment endpoints: it does **not** prove the zone is historically correct, check other timestamp columns, detect all interval or resource conflicts, or migrate data. Resolve reported records from reliable historical evidence; do not choose an offset by guesswork. This utility and the Oracle JDBC query have not been verified against Oracle in this environment.
 
 The return ledger is authoritative alongside the stock status: `stock_units.status='AVAILABLE'` alone includes returned units; exclude IDs present in `stock_returns` when calculating on-hand or available inventory. A return carries the entire original unit cost, not a supplier refund. Financial entries use fixed-precision signed amounts, globally unique original references and a unique reversal link; payments do not affect modeled contribution.
+
+Version 9 records optional receipt references independently of material lots. Reusing a reference with identical details returns the original stock IDs. Different details are rejected. The browser supplies a reference for each receipt; legacy API clients that omit it retain their previous behavior and must be updated to send one to obtain retry protection. Run `@upgrade-from-v8.sql` for a version 8 Oracle schema after the usual backup and writer shutdown. Oracle installation and upgrade scripts remain unverified against a live Oracle database.
 
 See [Oracle integration verification](ORACLE_VERIFICATION.md) for isolated fresh-install and upgrade checks, transaction tests and read-only reconciliation assertions.

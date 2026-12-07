@@ -9,3 +9,6 @@ COMMIT;
 @@migrations/V008__assignment_instants.sql
 INSERT INTO forgeflow_schema_history(version_no,description) VALUES (8,'Assignment instants and factory calendar');
 COMMIT;
+@@migrations/V009__material_receipts.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (9,'Idempotent material receipts');
+COMMIT;
