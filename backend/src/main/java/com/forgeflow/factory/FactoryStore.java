@@ -55,8 +55,12 @@ class FactoryStore {
     }
 
     List<SchedulingStrategy.Employee> cuttingEmployees(FactoryCalendar calendar, LocalDateTime start, LocalDateTime end) {
+        return planningEmployees(calendar, start, end, true);
+    }
+
+    List<SchedulingStrategy.Employee> planningEmployees(FactoryCalendar calendar, LocalDateTime start, LocalDateTime end, boolean cuttingOnly) {
         return jdbc.query("""
-            SELECT e.id,e.skill,e.shift_start,e.shift_end FROM employees e WHERE e.department='Cutting'
+            SELECT e.id,e.skill,e.shift_start,e.shift_end FROM employees e WHERE (?=0 OR e.department='Cutting')
             AND NOT EXISTS (SELECT 1 FROM resource_disruptions d WHERE d.kind='EMPLOYEE' AND d.resource_id=e.id)
             ORDER BY e.id
             """, (r, n) -> {
@@ -65,7 +69,7 @@ class FactoryStore {
             return new SchedulingStrategy.Employee(id, calendar.qualifications(id, r.getString(2)),
                 LocalTime.parse(shiftStart), LocalTime.parse(shiftEnd), calendar.breaks(shiftStart, shiftEnd),
                 calendar.leaveDays(id, start.toLocalDate(), end.toLocalDate()));
-        });
+        }, cuttingOnly ? 1 : 0);
     }
 
     long nextOrder() { return jdbc.queryForObject("SELECT COALESCE(MAX(id),0)+1 FROM factory_orders", Long.class); }
@@ -90,15 +94,23 @@ class FactoryStore {
 
     List<Stock> stock() {
         return jdbc.query("""
-            SELECT s.id, s.material, s.origin_ref, s.parent_id, s.length_mm, s.cost, CASE WHEN r.stock_id IS NOT NULL THEN 'RETURNED' ELSE s.status END FROM stock_units s LEFT JOIN stock_returns r ON r.stock_id=s.id ORDER BY s.id DESC
+            SELECT s.id, s.material, s.origin_ref, s.parent_id, s.length_mm, s.cost, CASE WHEN r.stock_id IS NOT NULL THEN 'RETURNED' ELSE COALESCE(c.disposition,s.status) END,s.grade,s.profile,s.location FROM stock_units s LEFT JOIN stock_returns r ON r.stock_id=s.id LEFT JOIN stock_controls c ON c.stock_id=s.id ORDER BY s.id DESC
             """, (r, n) -> new Stock(r.getLong(1), r.getString(2), r.getString(3), r.getObject(4, Long.class),
-                r.getInt(5), r.getBigDecimal(6), r.getString(7)));
+                r.getInt(5), r.getBigDecimal(6), r.getString(7), r.getString(8), r.getString(9), r.getString(10)));
     }
 
     List<StockCutting.Unit> available(String material) {
         return jdbc.query("""
-            SELECT id, length_mm, parent_id FROM stock_units s WHERE material=? AND status='AVAILABLE' AND NOT EXISTS (SELECT 1 FROM stock_returns r WHERE r.stock_id=s.id) ORDER BY id
+            SELECT id, length_mm, parent_id FROM stock_units s WHERE material=? AND status='AVAILABLE' AND NOT EXISTS (SELECT 1 FROM stock_returns r WHERE r.stock_id=s.id) AND NOT EXISTS (SELECT 1 FROM stock_controls c WHERE c.stock_id=s.id) ORDER BY id
             """, (r, n) -> new StockCutting.Unit(r.getLong(1), r.getInt(2), r.getObject(3) != null), material);
+    }
+
+    List<StockCutting.Unit> available(String material, String grade, String profile) {
+        return jdbc.query("""
+            SELECT id,length_mm,parent_id FROM stock_units s WHERE material=? AND grade=? AND profile=?
+            AND status='AVAILABLE' AND NOT EXISTS (SELECT 1 FROM stock_returns r WHERE r.stock_id=s.id)
+            AND NOT EXISTS (SELECT 1 FROM stock_controls c WHERE c.stock_id=s.id) ORDER BY id
+            """, (r, n) -> new StockCutting.Unit(r.getLong(1), r.getInt(2), r.getObject(3) != null), material, grade, profile);
     }
 
     PlanHeader header(long id) {

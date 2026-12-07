@@ -39,3 +39,9 @@ Run `cd backend && JAVA_HOME=/usr/lib/jvm/java-26 ./mvnw -Dtest=ExactCuttingBenc
 | Seeded 5 | 7 | 9 | 9 | 9 | 3871 | 36 | 1493 | 71.69% | 0% | 10 |
 
 Best-fit gap is 0% for all six cases. The baseline and best-fit remaining length can be derived as `bars × 600 − finished − kerf`; utilisation is `finished / (bars × 600)`. `ExactCuttingTest` compares 80 seeded small cases with a separate unpruned exhaustive enumeration and exercises the search limit and kerf accounting.
+
+## Finite-stock feasibility fallback
+
+Operational cutting first uses the selected greedy strategy. If it fails with a plausible total capacity and maximum length, cases with up to 28 pieces and 80 compatible stock units try depth-first backtracking with a 300,000-node budget. Each level places the next longest piece, including kerf, on each distinct remaining capacity. Equal remaining capacities are interchangeable for feasibility because a search group shares one material specification and no cost objective. A successful search returns the first feasible packing. An exhausted search proves infeasibility for those units and inputs. Cases outside the size limit and interrupted searches have unknown feasibility.
+
+With `m` bars and `n` pieces, worst-case unrestricted search is exponential in `n`, up to `O(m^n)` nodes. The operational cap bounds actual node expansion. The executable validator checks each chosen stock identity once, independently reconciles bar lengths with kerf, and verifies all requested piece quantities. The two-bar test covers the lengths 6, 5, 3, 2, 2 and 2 on two 10-unit bars.

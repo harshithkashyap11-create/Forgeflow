@@ -27,11 +27,11 @@ class SessionController {
         var actor = access.actor(authentication.getName());
         return new SessionDetails(actor.username(), actor.role(), csrfToken.getToken(),
             actor.department(), actor.cutting(), actor.manager(), actor.employeeId(),
-            actor.quality(), actor.financeView(), actor.financeRecord(), actor.financeReverse(), actor.salesApproval());
+            actor.quality(), actor.financeView(), actor.financeRecord(), actor.financeReverse(), actor.salesApproval(), actor.procurement());
     }
 
     record SessionDetails(String username, String role, String csrfToken, String department,
                           boolean canPlan, boolean factoryManager, long employeeId,
                           boolean canInspect, boolean canViewFinance, boolean canRecordFinance,
-                          boolean canReverseFinance, boolean canApproveQuote) {}
+                          boolean canReverseFinance, boolean canApproveQuote, boolean canProcure) {}
 }

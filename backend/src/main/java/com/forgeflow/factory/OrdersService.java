@@ -13,7 +13,12 @@ import static com.forgeflow.factory.FactoryStore.*;
 class OrdersService {
     private final FactoryStore store;
 
-    OrdersService(FactoryStore store) { this.store = store; }
+    private final ProductEnquiries productEnquiries;
+
+    OrdersService(FactoryStore store, ProductEnquiries productEnquiries) {
+        this.store = store;
+        this.productEnquiries = productEnquiries;
+    }
 
     @Transactional
     public Map<String, Long> enquire(String username, Enquiry input) {
@@ -41,6 +46,7 @@ class OrdersService {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.operations("Sales"));
+        state(!productEnquiries.isProductOrder(id), "Use the product quotation workflow for this enquiry.");
         var order = store.order(id);
         state("ENQUIRY".equals(order.status()) || "QUOTED".equals(order.status()), "Only enquiries or open quotes can be quoted.");
         store.jdbc.update("UPDATE factory_orders SET status='QUOTED', selling_price=?, quoted_cost=? WHERE id=?", price, estimate, id);
@@ -54,6 +60,7 @@ class OrdersService {
         var actor = store.access.actor(username);
         actor.require(actor.salesApproval());
         store.profile.requireOpenForNewWork();
+        state(!productEnquiries.isProductOrder(id), "Use the product quotation workflow for this enquiry.");
         var quote = store.order(id);
         state("QUOTED".equals(quote.status()), "Record a quote before approving the order.");
         if (!actor.manager() && !actor.executive()) {

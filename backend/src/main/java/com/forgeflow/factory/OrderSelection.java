@@ -1,0 +1,259 @@
+package com.forgeflow.factory;
+
+import com.forgeflow.algorithms.GreedyScheduler;
+import com.forgeflow.algorithms.OrderKnapsack;
+import com.forgeflow.algorithms.SchedulingStrategy;
+import com.forgeflow.algorithms.StockCutting;
+import com.forgeflow.factorytime.FactoryCalendar;
+import com.forgeflow.factorytime.FactoryTime;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
+
+import static com.forgeflow.factory.FactoryStore.*;
+
+@Service
+class OrderSelection {
+    record Request(List<Long> priority, int capacityMinutes, int kerfMm, LocalDateTime start, LocalDateTime end) {}
+    record Candidate(long orderId, Integer quoteVersion, int minutes, BigDecimal expectedContribution, String recommendation, String reason) {}
+    record Assessment(Request input, List<Candidate> candidates, OrderKnapsack.Result knapsack, OrderKnapsack.Result sequential,
+                      boolean feasible, List<String> issues, List<SchedulingStrategy.Placement> schedule) {}
+    record Review(long id, long planningVersion, String policy, String author, String approver, Assessment assessment) {}
+    record Summary(long id, long planningVersion, String author, String approver) {}
+    private record Material(String code, String grade, String profile) {}
+    private static final String POLICY = "0/1 KNAPSACK MINUTES";
+    private final FactoryStore store;
+    private final ProductEnquiries orders;
+    private final FactoryCalendar calendar;
+    private final FactoryTime time;
+    private final TransactionTemplate tx;
+    private final ObjectMapper json;
+
+    OrderSelection(FactoryStore store, ProductEnquiries orders, FactoryCalendar calendar, FactoryTime time,
+                   org.springframework.transaction.PlatformTransactionManager tx, ObjectMapper json) {
+        this.store = store;
+        this.orders = orders;
+        this.calendar = calendar;
+        this.time = time;
+        this.tx = new TransactionTemplate(tx);
+        this.json = json;
+    }
+
+    List<Summary> list(String username) {
+        authorize(username);
+        return store.jdbc.query("""
+            SELECT id,planning_version,proposed_by,approved_by FROM order_selection_reviews
+            ORDER BY id DESC FETCH FIRST 30 ROWS ONLY
+            """, (r, n) -> new Summary(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4)));
+    }
+
+    Review read(String username, long id) {
+        authorize(username);
+        return read(id);
+    }
+
+    Review propose(String username, Request input) {
+        authorize(username);
+        if (input == null || input.priority() == null || input.priority().isEmpty() || input.priority().size() > 100 ||
+            input.priority().stream().anyMatch(id -> id == null || id <= 0) ||
+            input.priority().stream().distinct().count() != input.priority().size() || input.start() == null || input.end() == null ||
+            input.kerfMm() < 0 || input.kerfMm() >= 1_000_000 || input.capacityMinutes() < 1 || input.capacityMinutes() > 10_080)
+            throw new IllegalArgumentException("Enter 1–100 distinct product orders, capacity, kerf, and a planning window.");
+        var start = time.instant(input.start());
+        var end = time.instant(input.end());
+        if (start.isBefore(store.nowInstant()) || !start.isBefore(end) || Duration.between(start, end).compareTo(Duration.ofDays(7)) > 0 ||
+            input.start().getNano() != 0 || input.end().getNano() != 0)
+            throw new IllegalArgumentException("Enter a future whole-second planning window of up to seven days.");
+
+        long planningVersion = store.lock.version();
+        var priority = input.priority().stream().map(orders::detail).toList();
+        var candidates = new ArrayList<Candidate>();
+        var dpInput = new ArrayList<OrderKnapsack.Candidate>();
+        var currentDate = time.local(store.nowInstant()).toLocalDate();
+        for (var order : priority) {
+            int minutes = Math.toIntExact(order.operations().stream().mapToLong(step -> step.minutesPerUnit() * (long) order.quantity()).sum());
+            var quote = order.quotations().stream().findFirst().orElse(null);
+            var amount = quote == null ? BigDecimal.ZERO : quote.price().subtract(quote.totalCost());
+            Integer quoteVersion = quote == null ? null : quote.version();
+            if (quote == null || !quote.status().equals("ACCEPTED") || quote.validUntil().isBefore(currentDate)) {
+                candidates.add(new Candidate(order.id(), quoteVersion, minutes, amount, "POSTPONE", "A current quotation must be accepted."));
+            } else if (amount.signum() <= 0) {
+                candidates.add(new Candidate(order.id(), quoteVersion, minutes, amount, "REJECT", "Estimated direct contribution is zero or negative."));
+            } else {
+                dpInput.add(new OrderKnapsack.Candidate(order.id(), minutes, amount.movePointRight(2).longValueExact()));
+                candidates.add(new Candidate(order.id(), quoteVersion, minutes, amount, "ELIGIBLE", "Accepted quotation and positive estimated contribution."));
+            }
+        }
+        var algorithm = new OrderKnapsack();
+        var result = algorithm.select(dpInput, input.capacityMinutes());
+        var baseline = algorithm.sequential(dpInput, input.capacityMinutes());
+        var chosen = priority.stream().filter(order -> result.orderIds().contains(order.id())).toList();
+        var issues = new ArrayList<String>();
+        var placements = new ArrayList<SchedulingStrategy.Placement>();
+        if (!chosen.isEmpty()) {
+            var committed = store.jdbc.queryForList("SELECT order_id FROM product_quotations WHERE status='CONFIRMED' ORDER BY order_id", Long.class);
+            var requirements = new ArrayList<ProductEnquiries.Detail>();
+            for (Long id : committed) requirements.add(orders.detail(id));
+            requirements.addAll(chosen);
+            checkMaterials(input.kerfMm(), requirements, issues);
+            checkSchedule(input, requirements, issues, placements);
+        }
+        boolean feasible = !chosen.isEmpty() && issues.isEmpty();
+        var recommendations = candidates.stream().map(candidate -> {
+            if (!candidate.recommendation().equals("ELIGIBLE")) return candidate;
+            boolean selected = result.orderIds().contains(candidate.orderId());
+            String recommendation = selected && feasible ? "ACCEPT" : "POSTPONE";
+            String reason = selected ? feasible ? "Selected and feasible in the bounded planning window."
+                : "The selected set could not pass material or capacity checks." : "Excluded by the aggregate minutes and contribution model.";
+            return new Candidate(candidate.orderId(), candidate.quoteVersion(), candidate.minutes(),
+                candidate.expectedContribution(), recommendation, reason);
+        }).toList();
+        var assessment = new Assessment(input, recommendations, result, baseline, feasible, List.copyOf(issues), List.copyOf(placements));
+        String payload = json.writeValueAsString(assessment);
+        return tx.execute(status -> {
+            store.lock.lockFactory();
+            authorize(username);
+            state(store.lock.version() == planningVersion, "Factory planning changed during assessment. Generate a new review.");
+            long id = store.jdbc.queryForObject("SELECT COALESCE(MAX(id),0)+1 FROM order_selection_reviews", Long.class);
+            store.jdbc.update(connection -> {
+                var statement = connection.prepareStatement("""
+                    INSERT INTO order_selection_reviews (id,planning_version,algorithm,proposed_by,proposed_epoch,result_json)
+                    VALUES (?,?,?,?,?,?)
+                    """);
+                statement.setLong(1, id);
+                statement.setLong(2, planningVersion);
+                statement.setString(3, POLICY);
+                statement.setString(4, username);
+                statement.setLong(5, store.nowInstant().getEpochSecond());
+                statement.setCharacterStream(6, new java.io.StringReader(payload), payload.length());
+                return statement;
+            });
+            store.audit(username, "ORDER_SELECTION_PROPOSED", "Selection " + id, POLICY);
+            return new Review(id, planningVersion, POLICY, username, null, assessment);
+        });
+    }
+
+    Review approve(String username, long id) {
+        return tx.execute(status -> {
+            store.lock.lockFactory();
+            authorize(username);
+            store.profile.requireOpenForNewWork();
+            var review = read(id);
+            state(review.approver() == null && review.assessment().feasible(), "Choose an unapproved feasible order review.");
+            state(store.lock.version() == review.planningVersion(), "The assessment is stale. Generate a new review.");
+            state(review.assessment().schedule().stream().noneMatch(slot -> time.instant(slot.start()).isBefore(store.nowInstant())),
+                "The assessed planning window has expired.");
+            for (var candidate : review.assessment().candidates()) {
+                if (!candidate.recommendation().equals("ACCEPT")) continue;
+                state(store.jdbc.update("""
+                    UPDATE product_quotations SET status='CONFIRMED' WHERE order_id=? AND quote_version=?
+                    AND status='ACCEPTED' AND valid_until>=?
+                    """, candidate.orderId(), candidate.quoteVersion(), time.local(store.nowInstant()).toLocalDate()) == 1,
+                    "A selected quotation changed or expired. Generate a new review.");
+                store.jdbc.update("UPDATE factory_orders SET status='APPROVED' WHERE id=?", candidate.orderId());
+                store.audit(username, "PRODUCT_ORDER_CONFIRMED", "Order " + candidate.orderId(), "Selection " + id);
+            }
+            store.jdbc.update("UPDATE order_selection_reviews SET approved_by=?,approved_epoch=? WHERE id=?",
+                username, store.nowInstant().getEpochSecond(), id);
+            store.audit(username, "ORDER_SELECTION_APPROVED", "Selection " + id, POLICY);
+            store.lock.incrementVersion();
+            return read(id);
+        });
+    }
+
+    private void checkMaterials(int kerf, List<ProductEnquiries.Detail> group, List<String> issues) {
+        var demand = new LinkedHashMap<Material, List<StockCutting.Demand>>();
+        long item = 0;
+        for (var order : group) for (var part : order.components()) {
+            var key = new Material(part.material(), part.grade(), part.profile());
+            demand.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new StockCutting.Demand(++item, part.lengthMm(), (int) part.quantity()));
+        }
+        for (var entry : demand.entrySet()) {
+            var key = entry.getKey();
+            try {
+                new StockCutting().plan(store.available(key.code(), key.grade(), key.profile()), entry.getValue(), kerf, StockCutting.Strategy.BEST_FIT);
+            } catch (IllegalArgumentException limited) {
+                issues.add(key.code() + " / " + key.grade() + " / " + key.profile() + ". " + limited.getMessage());
+            }
+        }
+    }
+
+    private void checkSchedule(Request input, List<ProductEnquiries.Detail> group, List<String> issues,
+                               List<SchedulingStrategy.Placement> placements) {
+        if (group.stream().mapToLong(order -> order.operations().size()).sum() > 200) {
+            issues.add("The selection and existing product commitments exceed the 200-operation evaluation budget.");
+            return;
+        }
+        var employees = store.planningEmployees(calendar, input.start(), input.end(), false);
+        var machines = store.jdbc.query("""
+            SELECT m.id,m.skill FROM machines m WHERE m.active=1 AND NOT EXISTS
+              (SELECT 1 FROM resource_disruptions d WHERE d.kind='MACHINE' AND d.resource_id=m.id) ORDER BY m.id
+            """, (r, n) -> new SchedulingStrategy.Machine(r.getLong(1), r.getString(2)));
+        var bookings = new ArrayList<>(store.jdbc.query("""
+            SELECT employee_id,machine_id,start_epoch,end_epoch,status FROM assignments
+            WHERE status IN ('IN_PROGRESS','PAUSED') OR (status='ASSIGNED' AND start_epoch<? AND end_epoch>?)
+            """, (r, n) -> {
+            boolean protectedWork = !r.getString(5).equals("ASSIGNED");
+            return new SchedulingStrategy.Booking(r.getLong(1), r.getLong(2),
+                protectedWork ? input.start() : time.local(java.time.Instant.ofEpochSecond(r.getLong(3))),
+                protectedWork ? input.end() : time.local(java.time.Instant.ofEpochSecond(r.getLong(4))));
+        }, time.instant(input.end()).getEpochSecond(), time.instant(input.start()).getEpochSecond()));
+        var holidays = calendar.holidays();
+        for (var order : group.stream().sorted(Comparator.comparing(ProductEnquiries.Detail::deliveryDate)).toList()) {
+            Map<String, LocalDateTime> after = new HashMap<>();
+            var deadline = order.deliveryDate().plusDays(1).atStartOfDay();
+            var end = deadline.isBefore(input.end()) ? deadline : input.end();
+            for (var step : order.operations()) {
+                String code = order.id() + "/" + step.code();
+                var start = input.start();
+                if (!after.keySet().containsAll(step.dependsOn())) {
+                    issues.add(code + " has an unscheduled predecessor.");
+                    continue;
+                }
+                for (String dependency : step.dependsOn()) {
+                    if (after.get(dependency).isAfter(start)) start = after.get(dependency);
+                }
+                long seconds = step.minutesPerUnit() * 60L * order.quantity();
+                if (seconds > 86400 || !start.isBefore(end)) {
+                    issues.add(code + " exceeds the operation duration or delivery window supported by the scheduler.");
+                    continue;
+                }
+                try {
+                    var proposal = new GreedyScheduler().schedule(new SchedulingStrategy.Input(start, end,
+                        List.of(new SchedulingStrategy.Job(code, step.skill(), seconds)), employees, machines, bookings, time.zoneId(), holidays));
+                    if (proposal.assignments().isEmpty()) {
+                        issues.add(code + ". " + proposal.unscheduled().getFirst().reason());
+                        continue;
+                    }
+                    var slot = proposal.assignments().getFirst();
+                    placements.add(slot);
+                    after.put(step.code(), slot.end());
+                    bookings.add(new SchedulingStrategy.Booking(slot.employeeId(), slot.machineId(), slot.start(), slot.end()));
+                } catch (IllegalArgumentException limited) {
+                    issues.add(code + ". " + limited.getMessage());
+                }
+            }
+        }
+    }
+
+    private Review read(long id) {
+        return one(store.jdbc.query("""
+            SELECT planning_version,algorithm,proposed_by,approved_by,result_json FROM order_selection_reviews WHERE id=?
+            """, (r, n) -> new Review(id, r.getLong(1), r.getString(2), r.getString(3), r.getString(4),
+                json.readValue(r.getString(5), Assessment.class)), id), "Order selection review");
+    }
+
+    private void authorize(String username) {
+        var actor = store.access.actor(username);
+        actor.require(actor.manager());
+    }
+}

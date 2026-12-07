@@ -67,6 +67,7 @@ export default function FactoryAdministration({ request, employees, onCatalog, l
           <Field label="Hourly machine rate" name="machineRate" type="number" min="0" step="0.01" value={profile.current?.machineRate ?? 0} />
           <Field label="Minimum reusable remnant (mm)" name="remnantMinMm" type="number" min="1" max="1000000" value={profile.current?.remnantMinMm ?? 1} />
           <Field label="Sales manager approval limit" name="salesApprovalLimit" type="number" min="0" step="0.01" value={profile.current?.salesApprovalLimit ?? 0} />
+          <Field label="Procurement manager approval limit" name="purchaseApprovalLimit" type="number" min="0" step="0.01" value={profile.current?.purchaseApprovalLimit ?? 0} />
           <Field label="Default operation duration (minutes)" name="defaultOperationMinutes" type="number" min="1" max="1440" value={profile.current?.defaultOperationMinutes ?? 60} />
           <Field label="Operating status" name="status" value={profile.current?.status ?? "ACTIVE"}
             options={[["ACTIVE", "Active"], ["ON_HOLD", "On hold for new work"]]} />

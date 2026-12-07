@@ -23,9 +23,17 @@ class FactoryController {
     private final ProductionService production;
     private final ScheduleProposalService scheduling;
     private final RepairProposalService repairs;
+    private final ProductCatalogue products;
+    private final ProductEnquiries productEnquiries;
+    private final OrderSelection orderSelection;
+    private final Procurement procurement;
 
     FactoryController(FactoryStore store, OrdersService orders, InventoryPlanningService inventory,
-                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs) {
+                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement) {
+        this.procurement = procurement;
+        this.orderSelection = orderSelection;
+        this.productEnquiries = productEnquiries;
+        this.products = products;
         this.store = store;
         this.orders = orders;
         this.inventory = inventory;
@@ -42,8 +50,10 @@ class FactoryController {
         boolean commercial = actor.operations("Sales") || actor.financeView();
         boolean dispatch = actor.operations("Dispatch");
         var orderRows = commercial || planning || dispatch || actor.quality() ? store.orders() : List.<Order>of();
+        var productOrderIds = commercial ? new java.util.HashSet<>(
+            store.jdbc.queryForList("SELECT order_id FROM product_order_specs", Long.class)) : java.util.Set.<Long>of();
         var planIds = planning || management ? store.jdbc.queryForList("SELECT id FROM factory_plans ORDER BY id DESC", Long.class) : List.<Long>of();
-        return Map.of("zone", store.zone(), "operatingContext", store.profile.operatingContext(), "orders", orderRows.stream().map(order -> visibleOrder(order, commercial)).toList(),
+        return Map.of("zone", store.zone(), "operatingContext", store.profile.operatingContext(), "orders", orderRows.stream().map(order -> visibleOrder(order, commercial, productOrderIds.contains(order.id()))).toList(),
             "plans", planIds.stream().map(store::plan).toList(),
             "stock", planning || actor.operations("Inventory") || management ? store.stock().stream()
                 .map(unit -> visibleStock(unit, actor.operations("Inventory") || management)).toList() : List.of(),
@@ -51,8 +61,21 @@ class FactoryController {
                 "SELECT kind,resource_id,reason FROM resource_disruptions ORDER BY kind,resource_id") : List.of());
     }
 
-    private Object visibleOrder(Order order, boolean commercial) {
-        if (commercial) return order;
+    private Object visibleOrder(Order order, boolean commercial, boolean productEnquiry) {
+        if (commercial) {
+            if (!productEnquiry) return order;
+            var view = new java.util.LinkedHashMap<String, Object>();
+            view.put("id", order.id());
+            view.put("customer", order.customer());
+            view.put("material", order.material());
+            view.put("lengthMm", order.lengthMm());
+            view.put("quantity", order.quantity());
+            view.put("status", order.status());
+            view.put("sellingPrice", order.sellingPrice());
+            view.put("quotedCost", order.quotedCost());
+            view.put("productEnquiry", true);
+            return view;
+        }
         return Map.of("id", order.id(), "customer", order.customer(), "material", order.material(),
             "lengthMm", order.lengthMm(), "quantity", order.quantity(), "status", order.status());
     }
@@ -72,6 +95,105 @@ class FactoryController {
             """), "movements", store.jdbc.queryForList("""
             SELECT id,stock_id,plan_id,action,actor,recorded_at FROM stock_movements ORDER BY id DESC FETCH FIRST 200 ROWS ONLY
             """), "returns", store.jdbc.queryForList("SELECT stock_id,return_ref,reason,actor,recorded_at FROM stock_returns ORDER BY stock_id DESC FETCH FIRST 200 ROWS ONLY"));
+    }
+
+    @GetMapping("/products")
+    List<ProductCatalogue.Entry> products(Principal principal) { return products.latest(principal.getName()); }
+
+    @GetMapping("/products/{id}")
+    ProductCatalogue.Revision product(Principal principal, @PathVariable long id) { return products.find(principal.getName(), id); }
+
+    @PostMapping("/products")
+    @ResponseStatus(HttpStatus.CREATED)
+    ProductCatalogue.Revision publishProduct(Principal principal, @RequestBody ProductCatalogue.Publication input) {
+        return products.publish(principal.getName(), input);
+    }
+
+    @PostMapping("/product-enquiries")
+    @ResponseStatus(HttpStatus.CREATED)
+    ProductEnquiries.Detail enquireAboutProduct(Principal principal, @RequestBody ProductEnquiries.Request input) {
+        return productEnquiries.create(principal.getName(), input);
+    }
+
+    @GetMapping("/product-enquiries/{id}")
+    ProductEnquiries.Detail productEnquiry(Principal principal, @PathVariable long id) {
+        return productEnquiries.view(principal.getName(), id);
+    }
+
+    @PostMapping("/product-enquiries/{id}/quotes")
+    @ResponseStatus(HttpStatus.CREATED)
+    ProductEnquiries.QuoteView quoteProduct(Principal principal, @PathVariable long id, @RequestBody ProductEnquiries.QuoteRequest input) {
+        return productEnquiries.quote(principal.getName(), id, input);
+    }
+
+    @PostMapping("/product-enquiries/{id}/quotes/{version}/{action}")
+    ProductEnquiries.QuoteView decideProductQuote(Principal principal, @PathVariable long id, @PathVariable int version, @PathVariable String action) {
+        return productEnquiries.transition(principal.getName(), id, version, action);
+    }
+
+    @GetMapping("/order-selection")
+    List<OrderSelection.Summary> selections(Principal principal) { return orderSelection.list(principal.getName()); }
+
+    @GetMapping("/order-selection/{id}")
+    OrderSelection.Review selection(Principal principal, @PathVariable long id) {
+        return orderSelection.read(principal.getName(), id);
+    }
+
+    @PostMapping("/order-selection")
+    @ResponseStatus(HttpStatus.CREATED)
+    OrderSelection.Review proposeSelection(Principal principal, @RequestBody OrderSelection.Request input) {
+        return orderSelection.propose(principal.getName(), input);
+    }
+
+    @PostMapping("/order-selection/{id}/approve")
+    OrderSelection.Review approveSelection(Principal principal, @PathVariable long id) {
+        return orderSelection.approve(principal.getName(), id);
+    }
+
+    @GetMapping("/procurement")
+    Procurement.Workspace procurement(Principal principal) { return procurement.view(principal.getName()); }
+
+    @PostMapping("/suppliers")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Long> supplier(Principal principal, @RequestBody Procurement.SupplierInput input) {
+        return procurement.createSupplier(principal.getName(), input);
+    }
+
+    @PostMapping("/suppliers/{id}/specifications")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Long> supplierSpec(Principal principal, @PathVariable long id, @RequestBody Procurement.SpecInput input) {
+        return procurement.addSpec(principal.getName(), id, input);
+    }
+
+    @GetMapping("/procurement/shortages/{orderId}")
+    List<Procurement.Shortage> shortages(Principal principal, @PathVariable long orderId,
+        @RequestParam long supplierId, @RequestParam int kerfMm) {
+        return procurement.shortages(principal.getName(), orderId, supplierId, kerfMm);
+    }
+
+    @PostMapping("/purchases")
+    @ResponseStatus(HttpStatus.CREATED)
+    Procurement.Purchase requestPurchase(Principal principal, @RequestBody Procurement.Request input) {
+        return procurement.request(principal.getName(), input);
+    }
+
+    record PurchaseAction(String reference) {}
+
+    @PostMapping("/purchases/{id}/{action}")
+    Procurement.Purchase purchaseAction(Principal principal, @PathVariable long id,
+        @PathVariable String action, @RequestBody PurchaseAction input) {
+        return procurement.transition(principal.getName(), id, action, input.reference());
+    }
+
+    @PostMapping("/purchase-lines/{lineId}/receipts")
+    @ResponseStatus(HttpStatus.CREATED)
+    Procurement.ReceiptResult delivery(Principal principal, @PathVariable long lineId, @RequestBody Procurement.Delivery input) {
+        return procurement.delivery(principal.getName(), lineId, input);
+    }
+
+    @GetMapping("/purchase-lines/{lineId}/receipts")
+    List<Procurement.ReceiptResult> purchaseReceiptHistory(Principal principal, @PathVariable long lineId) {
+        return procurement.receiptHistory(principal.getName(), lineId);
     }
 
     @PostMapping("/orders")
@@ -109,6 +231,16 @@ class FactoryController {
     @PostMapping("/stock")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, Object> receive(Principal principal, @RequestBody Receipt input) { return inventory.receive(principal.getName(), input); }
+
+    @PostMapping("/stock/{id}/control")
+    Map<String,String> controlStock(Principal principal, @PathVariable long id, @RequestBody StockControl input) {
+        return inventory.control(principal.getName(), id, input);
+    }
+
+    @GetMapping("/stock/{id}/control-history")
+    List<Map<String,Object>> stockControlHistory(Principal principal, @PathVariable long id) {
+        return inventory.controlHistory(principal.getName(), id);
+    }
 
     @PostMapping("/stock/{id}/return") @ResponseStatus(HttpStatus.CREATED)
     Map<String, Long> returnStock(Principal principal, @PathVariable long id, @RequestBody StockReturn input) { return inventory.returnToSupplier(principal.getName(), id, input); }

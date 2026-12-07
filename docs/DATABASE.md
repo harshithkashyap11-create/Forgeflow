@@ -20,10 +20,14 @@ Run SQL*Plus or SQLcl **from the project's database directory** with the applica
 | 12 | `migrations/V012__factory_profile.sql` |
 | 13 | `migrations/V013__employee_availability.sql` |
 | 14 | `migrations/V014__operational_responsibilities.sql` |
+| 15 | `migrations/V015__product_catalogue.sql` |
+| 16 | `migrations/V016__stock_specs.sql` |
+| 17 | `migrations/V017__order_selection.sql` |
+| 18 | `migrations/V018__procurement.sql` |
 
 For an empty schema run `@install.sql`. It adds the one factory lock row and records the applied versions in `forgeflow_schema_history`. The optional `@demo.sql` adds known fictional passwords and records. Use it only immediately after a disposable install.
 
-For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 14). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
+For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 18). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
 
 Verify with:
 
@@ -32,7 +36,7 @@ SELECT version_no, description, installed_at FROM forgeflow_schema_history ORDER
 SELECT factory_id, planning_version FROM factory_planning_state;
 ```
 
-For a schema already at version 5 through 13, stop writers, back up and run the corresponding `@upgrade-from-vNN.sql` once, where `NN` is the installed version. Inspect the schema history before applying the script.
+For a schema already at version 5 through 17, stop writers, back up and run the corresponding `@upgrade-from-vNN.sql` once, where `NN` is the installed version. Inspect the schema history before applying the script.
 
 Oracle DDL commits implicitly. If a script stops partway, inspect the schema and ledger before applying any further DDL. Restore the stopped factory from its backup or reconcile the schema with an operator-reviewed forward repair. Do not repeat a partially applied script blindly. Version 4 adds new data that cannot be dropped without losing its history.
 

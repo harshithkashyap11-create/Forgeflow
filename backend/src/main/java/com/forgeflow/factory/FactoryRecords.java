@@ -11,14 +11,20 @@ final class FactoryRecords {
 
     record Enquiry(String customer, String material, int lengthMm, int quantity) {}
     record Quote(BigDecimal sellingPrice, BigDecimal estimatedCost) {}
+    record StockControl(String action, String reason) {}
     record StockReturn(String reference, String reason) {}
-    record Receipt(String material, String origin, int lengthMm, int units, BigDecimal unitCost, String receiptReference) {}
+    record Receipt(String material, String origin, int lengthMm, int units, BigDecimal unitCost, String receiptReference,
+                   String grade, String profile, String location) {
+        Receipt(String material, String origin, int lengthMm, int units, BigDecimal unitCost, String receiptReference) {
+            this(material, origin, lengthMm, units, unitCost, receiptReference, null, null, null);
+        }
+    }
     record Proposal(List<Long> orderIds, int kerfMm, StockCutting.Strategy strategy) {}
     record Compare(Proposal proposal, Long excludedStockId, Long currentPlanId) {}
     record PlanningInput(long version, List<Order> orders, List<StockCutting.Unit> stock) {}
     record Order(long id, String customer, String material, int lengthMm, int quantity, String status,
                  BigDecimal sellingPrice, BigDecimal quotedCost, String dispatchRef) {}
-    record Stock(long id, String material, String origin, Long parentId, int lengthMm, BigDecimal cost, String status) {}
+    record Stock(long id, String material, String origin, Long parentId, int lengthMm, BigDecimal cost, String status, String grade, String profile, String location) {}
     record PlanHeader(long id, String status, String strategy, long savedVersion, int kerfMm, String workOrder) {}
     record PlanView(PlanHeader plan, List<Long> orders, List<StockCutting.Bar> bars, int remnantMinimumMm) {}
 

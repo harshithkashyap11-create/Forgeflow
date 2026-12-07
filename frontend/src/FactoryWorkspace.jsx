@@ -1,4 +1,7 @@
 import React, { useEffect, useId, useState } from "react";
+import ProductCatalogue from "./ProductCatalogue.jsx";
+import OrderSelection from "./OrderSelection.jsx";
+import Procurement from "./Procurement.jsx";
 
 export function Field({ label, name, type = "text", value, options, optional, ...input }) {
   const id = useId();
@@ -111,6 +114,9 @@ function ReceiptPanel({ username, request, run, pending, load, currency }) {
       <Field label="Supplier lot reference" name="origin" maxLength="100" />
       <Field label="Unit length (mm)" name="lengthMm" type="number" min="1" max="1000000" value="6000" />
       <Field label="Stock units" name="units" type="number" min="1" max="200" value="2" />
+      <Field label="Grade" name="grade" maxLength="40" optional />
+      <Field label="Profile" name="profile" maxLength="60" optional />
+      <Field label="Stock location" name="location" maxLength="100" optional />
       <Field label={`Cost per unit (${currency})`} name="unitCost" type="number" min="0" step="0.01" value="600" />
     </Form>}
   </Panel>;
@@ -179,6 +185,9 @@ export default function FactoryWorkspace({ auth, request }) {
   const tabs = [
     [sales || canPlan || management || shipping || auth.canViewFinance || auth.canInspect, "Orders"],
     [receiving || canPlan || management, "Stock"],
+    [sales || canPlan || management, "Products"],
+    [auth.factoryManager, "Order selection"],
+    [auth.canProcure || receiving, "Procurement"],
     [canPlan || management, "Plans"],
     [true, "Production"],
     [canPlan || management, "Scenario"],
@@ -193,19 +202,28 @@ export default function FactoryWorkspace({ auth, request }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [productEnquiries, setProductEnquiries] = useState({});
+  const [enquiryType, setEnquiryType] = useState("cutting");
   const [proposal, setProposal] = useState(null);
   const [scenario, setScenario] = useState(null);
   const [baseline, setBaseline] = useState("");
   const [instructions, setInstructions] = useState({});
   const [history, setHistory] = useState(null);
+  const [stockSearch, setStockSearch] = useState("");
+  const [stockStatus, setStockStatus] = useState("");
+  const [stockControlHistory, setStockControlHistory] = useState({});
   const [costs, setCosts] = useState({});
   const [financialHistory, setFinancialHistory] = useState({});
   const [suggestion, setSuggestion] = useState(null);
   const [scheduleDraft, setScheduleDraft] = useState(null);
 
+  async function refreshProducts() { setProducts(await request("/factory/products")); }
+
   async function load() {
     setData(await request("/factory"));
     if (canPlan) setOptions(await request("/assignments/options"));
+    if (sales || canPlan || management) await refreshProducts();
   }
   useEffect(() => {
     let mounted = true;
@@ -244,10 +262,28 @@ export default function FactoryWorkspace({ auth, request }) {
     });
   }
 
+  async function productDetails(orderId) {
+    const details = await request(`/factory/product-enquiries/${orderId}`);
+    setProductEnquiries((previous) => ({ ...previous, [orderId]: details }));
+    return details;
+  }
+
+  function changeProductQuote(orderId, suffix, payload, message) {
+    return run(async () => {
+      await request(`/factory/product-enquiries/${orderId}/quotes${suffix}`, { method: "POST", body: JSON.stringify(payload) });
+      await productDetails(orderId);
+      await load();
+    }, message);
+  }
+
   const suggestedFor = (path) => suggestion?.path === path ? suggestion : null;
   const id = (order) => `/orders/${order.id}`;
   const pId = (plan) => `/plans/${plan.plan.id}`;
-  const approved = data?.orders.filter((order) => order.status === "APPROVED") ?? [];
+  const visibleStock = (data?.stock ?? []).filter((unit) =>
+    (!stockStatus || unit.status === stockStatus) &&
+      [unit.material, unit.grade, unit.profile, unit.location, unit.lengthMm, unit.origin].some((value) =>
+        value != null && String(value).toLocaleLowerCase().includes(stockSearch.trim().toLocaleLowerCase())));
+  const approved = data?.orders.filter((order) => order.status === "APPROVED" && !order.productEnquiry) ?? [];
   const checked = selected.filter((value) => approved.some((order) => order.id === value));
   function planner(values) {
     return { orderIds: checked, kerfMm: whole(values.kerf), strategy: values.strategy };
@@ -287,25 +323,49 @@ export default function FactoryWorkspace({ auth, request }) {
 
     {data && tab === "Orders" && <>
       {sales && <Panel title="New enquiry">
-        <Form label="Create enquiry" busy={pending} onSave={(v) => post("/orders",
+        {products.length > 0 && <label className="field">Enquiry type
+          <select className="form-select" value={enquiryType} onChange={(event) => setEnquiryType(event.target.value)}>
+            <option value="cutting">Cut-to-length pieces</option><option value="product">Manufactured product</option>
+          </select>
+        </label>}
+        {enquiryType === "product" ? <Form label="Create product enquiry" busy={pending} onSave={(v) => run(async () => {
+          const details = await request("/factory/product-enquiries", { method: "POST", body: JSON.stringify({
+            ...v, quantity: whole(v.quantity), productRevision: whole(v.productRevision),
+          }) });
+          setProductEnquiries((previous) => ({ ...previous, [details.id]: details }));
+          await load();
+        }, "Product enquiry created.")}>
+          <Field label="Customer" name="customer" maxLength="100" />
+          <Field label="Product revision" name="productRevision"
+            options={products.map((product) => [product.id, `${product.code} · ${product.name} · revision ${product.revision}`])} />
+          <Field label="Product quantity" name="quantity" type="number" min="1" max="2000" />
+          <Field label="Requested delivery date" name="deliveryDate" type="date" />
+        </Form> : <Form label="Create enquiry" busy={pending} onSave={(v) => post("/orders",
           { ...v, lengthMm: whole(v.lengthMm), quantity: whole(v.quantity) }, "Enquiry created.")}>
           <Field label="Customer" name="customer" maxLength="100" />
           <Field label="Material code" name="material" value="AL-30" maxLength="40" />
           <Field label="Piece length (mm)" name="lengthMm" type="number" min="1" max="1000000" value="2800" />
           <Field label="Quantity" name="quantity" type="number" min="1" max="2000" value="2" />
-        </Form>
+        </Form>}
       </Panel>}
       {!data.orders.length && <p>No orders recorded.</p>}
       {data.orders.map((order) => <Panel title={rowTitle(order)} key={order.id}>
-        <p>{order.material} · {order.quantity} × {order.lengthMm} mm · <strong>{status(order.status)}</strong>
-          {order.dispatchRef && ` · Dispatch ${order.dispatchRef}`}</p>
+        {order.productEnquiry ? <p>{order.quantity} products</p> :
+          <p>{order.material} · {order.quantity} × {order.lengthMm} mm · <strong>{status(order.status)}</strong>
+          {order.dispatchRef && ` · Dispatch ${order.dispatchRef}`}</p>}
         {order.sellingPrice != null && <p>Quote {amount(order.sellingPrice)} · Estimated cost {amount(order.quotedCost)}</p>}
-        {sales && ["ENQUIRY", "QUOTED"].includes(order.status) && <Form label="Save quotation" busy={pending}
+        {order.productEnquiry && <>
+          <Action busy={pending} onClick={() => run(() => productDetails(order.id))}>Show product and quotations</Action>
+          {productEnquiries[order.id] && <ProductQuoteDetails details={productEnquiries[order.id]} amount={amount}
+            sales={sales} canApprove={auth.canApproveQuote} pending={pending}
+            changeQuote={(suffix, payload, message) => changeProductQuote(order.id, suffix, payload, message)} />}
+        </>}
+        {!order.productEnquiry && sales && ["ENQUIRY", "QUOTED"].includes(order.status) && <Form label="Save quotation" busy={pending}
           onSave={(v) => post(id(order) + "/quote", { sellingPrice: asMoney(v.sellingPrice), estimatedCost: asMoney(v.estimatedCost) }, "Quotation saved.")}>
           <Field label={`Selling price (${currency})`} name="sellingPrice" type="number" step="0.01" min="0" value={order.sellingPrice ?? "2500"} />
           <Field label={`Estimated cost (${currency})`} name="estimatedCost" type="number" step="0.01" min="0" value={order.quotedCost ?? "1200"} />
         </Form>}
-        {auth.canApproveQuote && order.status === "QUOTED" && <Action busy={pending}
+        {!order.productEnquiry && auth.canApproveQuote && order.status === "QUOTED" && <Action busy={pending}
           onClick={() => post(id(order) + "/approve", {}, "Order approved.")}>Approve quotation</Action>}
         {auth.canInspect && order.status === "PRODUCED" && <Form label="Record inspection" busy={pending}
           onSave={(v) => post(id(order) + "/inspect", { ...v, acceptedQuantity: whole(v.acceptedQuantity) }, "Inspection recorded.")}>
@@ -345,19 +405,52 @@ export default function FactoryWorkspace({ auth, request }) {
       </Panel>)}
     </>}
 
+    {data && tab === "Products" && <ProductCatalogue request={request} canPublish={auth.factoryManager} products={products} refreshProducts={refreshProducts} />}
+
+    {data && tab === "Order selection" && <OrderSelection request={request}
+      orders={data.orders.filter((order) => order.productEnquiry && order.status === "QUOTED")} currency={currency} Field={Field} />}
+
+    {data && tab === "Procurement" && <Procurement request={request} auth={auth} Field={Field} Form={Form} currency={currency} />}
+
     {data && tab === "Stock" && <>
       {receiving && <ReceiptPanel username={auth.username} request={request} run={run} pending={pending} load={load} currency={currency} />}
       <Panel title="Traceable stock">
-        {data.stock.length ? <ul className="factory-list">{data.stock.map((unit) => <li key={unit.id}>
+        <div className="factory-fields">
+          <label className="field">Search stock<input className="form-control" value={stockSearch}
+            placeholder="Material, grade, profile, length or location" onChange={(event) => setStockSearch(event.target.value)} /></label>
+          <label className="field">Filter by status<select className="form-select" value={stockStatus} onChange={(event) => setStockStatus(event.target.value)}>
+            <option value="">All statuses</option>
+            {[...new Set(data.stock.map((unit) => unit.status))].sort().map((value) => <option key={value} value={value}>{status(value)}</option>)}
+          </select></label>
+        </div>
+        {visibleStock.length ? <ul className="factory-list">{visibleStock.map((unit) => <li key={unit.id}>
           #{unit.id} · {unit.material} · {unit.lengthMm} mm · {status(unit.status)} · Lot {unit.origin}
           {unit.parentId ? ` · Remnant from #${unit.parentId}` : unit.remnant ? " · Remnant" : ""}
           {unit.cost != null ? ` · ${amount(unit.cost)}` : ""}
+          {unit.grade && ` · Grade ${unit.grade} · ${unit.profile}`}{unit.location && ` · ${unit.location}`}
+          {receiving && ["AVAILABLE", "ISSUED", "QUARANTINED"].includes(unit.status) && <Form label="Adjust stock status" busy={pending}
+            onSave={(values) => post(`/stock/${unit.id}/control`, values, "Stock status updated.")}>
+            <Field label="Adjustment" name="action" options={unit.status === "AVAILABLE"
+              ? [["ISSUE", "Issue"], ["QUARANTINE", "Quarantine"]]
+              : unit.status === "ISSUED" ? [["RELEASE", "Return to availability"], ["QUARANTINE", "Quarantine"]]
+                : [["RELEASE", "Release quarantine"], ...(auth.factoryManager ? [["SCRAP", "Scrap unit"]] : [])]} />
+            <Field label="Adjustment reason" name="reason" maxLength="250" />
+          </Form>}
+          {(receiving || auth.role === "EXECUTIVE") && <Action busy={pending} onClick={() => run(async () => {
+            const rows = await request(`/factory/stock/${unit.id}/control-history`);
+            setStockControlHistory((previous) => ({ ...previous, [unit.id]: rows }));
+          })}>Show stock adjustments</Action>}
+          {stockControlHistory[unit.id] && (stockControlHistory[unit.id].length ? <ul className="factory-list">
+            {stockControlHistory[unit.id].map((entry) => <li key={entry.ID}>
+              {status(entry.PRIOR_DISPOSITION)} → {status(entry.NEW_DISPOSITION)} · {entry.REASON} · {entry.ACTOR}
+            </li>)}
+          </ul> : <p>No adjustments recorded.</p>)}
           {receiving && unit.status === "AVAILABLE" && !unit.parentId && !unit.remnant && <Form label="Return whole unit to supplier" busy={pending}
             onSave={(v) => post(`/stock/${unit.id}/return`, v, "Supplier return recorded.")}>
             <Field label="Supplier return reference" name="reference" maxLength="100" />
             <Field label="Reason for return" name="reason" maxLength="250" />
           </Form>}
-        </li>)}</ul> : <p>No stock received.</p>}
+        </li>)}</ul> : <p>No stock matches these filters.</p>}
       </Panel>
     </>}
 
@@ -520,6 +613,42 @@ export default function FactoryWorkspace({ auth, request }) {
           <li key={row.ID}>{row.ACTION} · Stock #{row.STOCK_ID}{row.PLAN_ID ? ` · Plan #${row.PLAN_ID}` : ""} · {row.ACTOR}</li>)}</ul>
       </>}
     </Panel>}
+  </div>;
+}
+
+function ProductQuoteDetails({ details, amount, sales, canApprove, pending, changeQuote }) {
+  const quote = details.quotations[0];
+  return <div>
+    <p>{details.productName} · Requested delivery {details.deliveryDate}</p>
+    <ul className="factory-list">{details.components.map((part) => <li key={part.code}>
+      {part.code} · {part.quantity} × {part.lengthMm} mm · {part.material} · {part.grade} · {part.profile}
+    </li>)}</ul>
+    <ul className="factory-list">{details.feasibilityWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+    {quote && <>
+      <p>Quote {quote.version} · {status(quote.status)} · Valid through {quote.validUntil} · {amount(quote.price)}</p>
+      <p>Estimated material {amount(quote.materialCost)} · Labour {amount(quote.labourCost)} · Machine {amount(quote.machineCost)}
+        {" · "}Other {amount(quote.otherDirectCost)} · Total {amount(quote.totalCost)}</p>
+      {canApprove && quote.status === "DRAFT" && <Action busy={pending}
+        onClick={() => changeQuote(`/${quote.version}/approve`, {}, "Product quotation approved.")}>Approve product quotation</Action>}
+      {sales && quote.status === "APPROVED" && <Action busy={pending}
+        onClick={() => changeQuote(`/${quote.version}/accept`, {}, "Customer acceptance recorded.")}>Record customer acceptance</Action>}
+      {sales && ["DRAFT", "APPROVED"].includes(quote.status) && <Action busy={pending}
+        onClick={() => changeQuote(`/${quote.version}/reject`, {}, "Product quotation rejected.")}>Reject quotation</Action>}
+      {sales && ["DRAFT", "APPROVED", "ACCEPTED"].includes(quote.status) && <Action busy={pending}
+        onClick={() => changeQuote(`/${quote.version}/cancel`, {}, "Product quotation cancelled.")}>Cancel quotation</Action>}
+    </>}
+    {sales && (!quote || ["DRAFT", "APPROVED", "REJECTED"].includes(quote.status)) && <Form
+      label={quote ? "Create revised quotation" : "Calculate quotation"} busy={pending}
+      onSave={(v) => changeQuote("", v, "Product quotation calculated.")}>
+      <Field label="Selling price" name="price" type="number" min="0" step="0.01" value={quote?.price} />
+      <Field label="Other direct costs" name="otherDirectCost" type="number" min="0" step="0.01" value={quote?.otherDirectCost ?? "0"} />
+      <Field label="Valid through" name="validUntil" type="date" max={details.deliveryDate} value={quote?.validUntil} />
+    </Form>}
+    {details.quotations.length > 1 && <details><summary>Earlier quotations</summary>
+      <ul className="factory-list">{details.quotations.slice(1).map((past) => <li key={past.version}>
+        Quote {past.version} · {status(past.status)} · {amount(past.price)} · Estimated cost {amount(past.totalCost)}
+      </li>)}</ul>
+    </details>}
   </div>;
 }
 

@@ -31,3 +31,15 @@ COMMIT;
 @@V014__operational_responsibilities.sql
 INSERT INTO forgeflow_schema_history(version_no,description) VALUES (14,'Department-scoped operational responsibilities');
 COMMIT;
+@@V015__product_catalogue.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (15,'Versioned bill of materials and manufacturing routes');
+COMMIT;
+@@V016__stock_specs.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (16,'Dimension-aware stock specifications');
+COMMIT;
+@@V017__order_selection.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (17,'Order selection and commercial approval evidence');
+COMMIT;
+@@V018__procurement.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (18,'Suppliers, purchase orders and inspected receipts');
+COMMIT;
