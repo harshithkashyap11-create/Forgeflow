@@ -68,6 +68,36 @@ export default function FactoryAdministration({ request, employees, onCatalog })
       </form>
     </section>
     <section className="form-panel factory-panel">
+      <h2>Shift breaks and holidays</h2>
+      <p>Times use the factory zone. Calendar changes are rejected if they invalidate an active assignment.</p>
+      {catalog && <>
+        <form onSubmit={async (event) => {
+          event.preventDefault();
+          const form=event.currentTarget; const v=formData(form); const [shiftStart,shiftEnd]=v.shift.split("|");
+          if (await save("calendar/breaks", {shiftStart,shiftEnd,start:v.start,end:v.end})) form.reset();
+        }}>
+          <div className="factory-fields">
+            <Field label="Shift for break" name="shift" options={catalog.shifts.map((shift) => [`${shift.SHIFT_START}|${shift.SHIFT_END}`, `${shift.NAME} (${shift.SHIFT_START}–${shift.SHIFT_END})`])} />
+            <Field label="Break starts" name="start" type="time" />
+            <Field label="Break ends" name="end" type="time" />
+          </div>
+          <button className="btn primary-btn" disabled={pending || !catalog.shifts.length}>Add shift break</button>
+        </form>
+        <ul className="factory-list">{catalog.breaks.map((b) => <li key={`${b.SHIFT_START}-${b.SHIFT_END}-${b.BREAK_START}-${b.BREAK_END}`}>
+          Shift {b.SHIFT_START}–{b.SHIFT_END} · break {b.BREAK_START}–{b.BREAK_END}
+        </li>)}</ul>
+        <form onSubmit={async (event) => {
+          event.preventDefault(); const form=event.currentTarget;
+          if (await save("calendar/holidays",formData(form))) form.reset();
+        }}>
+          <div className="factory-fields"><Field label="Holiday date" name="date" type="date" />
+            <Field label="Holiday description" name="description" maxLength="100" /></div>
+          <button className="btn primary-btn" disabled={pending}>Add holiday</button>
+        </form>
+        <ul className="factory-list">{catalog.holidays.map((h) => <li key={h.HOLIDAY_DATE}>{String(h.HOLIDAY_DATE).slice(0,10)} · {h.DESCRIPTION}</li>)}</ul>
+      </>}
+    </section>
+    <section className="form-panel factory-panel">
       <h2>Employee accounts</h2>
       <form onSubmit={async (event) => {
         event.preventDefault();

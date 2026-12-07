@@ -67,14 +67,14 @@ class FactoryStore {
 
     List<Stock> stock() {
         return jdbc.query("""
-            SELECT id, material, origin_ref, parent_id, length_mm, cost, status FROM stock_units ORDER BY id DESC
+            SELECT s.id, s.material, s.origin_ref, s.parent_id, s.length_mm, s.cost, CASE WHEN r.stock_id IS NOT NULL THEN 'RETURNED' ELSE s.status END FROM stock_units s LEFT JOIN stock_returns r ON r.stock_id=s.id ORDER BY s.id DESC
             """, (r, n) -> new Stock(r.getLong(1), r.getString(2), r.getString(3), r.getObject(4, Long.class),
                 r.getInt(5), r.getBigDecimal(6), r.getString(7)));
     }
 
     List<StockCutting.Unit> available(String material) {
         return jdbc.query("""
-            SELECT id, length_mm, parent_id FROM stock_units WHERE material=? AND status='AVAILABLE' ORDER BY id
+            SELECT id, length_mm, parent_id FROM stock_units s WHERE material=? AND status='AVAILABLE' AND NOT EXISTS (SELECT 1 FROM stock_returns r WHERE r.stock_id=s.id) ORDER BY id
             """, (r, n) -> new StockCutting.Unit(r.getLong(1), r.getInt(2), r.getObject(3) != null), material);
     }
 

@@ -73,7 +73,7 @@ function RepairPanel({ request, run, pending, load, scenario = false }) {
       <Field label="Employee, machine or assignment ID" name="resourceId" type="number" min="1" />
       <Field label="Delayed start (only for a delayed assignment)" name="delayedUntil" type="datetime-local" optional />
       <Field label="Window start (factory time)" name="start" type="datetime-local" value="2027-01-12T09:00" />
-      <Field label="Window end (same day)" name="end" type="datetime-local" value="2027-01-12T18:00" />
+      <Field label="Window end (factory time)" name="end" type="datetime-local" value="2027-01-12T18:00" />
       <Field label="Reason or scenario assumption" name="reason" maxLength="250" />
     </Form>
     {draft && <div aria-live="polite">
@@ -120,6 +120,7 @@ export default function FactoryWorkspace({ auth, request }) {
   const [instructions, setInstructions] = useState({});
   const [history, setHistory] = useState(null);
   const [costs, setCosts] = useState({});
+  const [financialHistory, setFinancialHistory] = useState({});
   const [suggestion, setSuggestion] = useState(null);
   const [scheduleDraft, setScheduleDraft] = useState(null);
 
@@ -236,6 +237,26 @@ export default function FactoryWorkspace({ auth, request }) {
           <Field label="Dispatch reference" name="reference" maxLength="100" />
         </Form>}
         {order.status === "REJECTED" && <p>Dispatch is blocked because the full quantity did not pass inspection.</p>}
+        {auth.factoryManager && order.sellingPrice != null && <Form label="Record payment or expense" busy={pending}
+          onSave={(v) => post(id(order) + "/financial-records", { ...v, amount: asMoney(v.amount) }, "Financial record saved.")}>
+          <Field label="Record type" name="kind" options={[["PAYMENT", "Customer payment"], ["EXPENSE", "Order expense"]]} />
+          <Field label="Amount (INR)" name="amount" type="number" min="0.01" step="0.01" />
+          <Field label="Transaction date" name="date" type="date" />
+          <Field label="Unique reference" name="reference" maxLength="100" />
+        </Form>}
+        {management && <Action busy={pending} onClick={() => run(async () => {
+          const records = await request("/factory" + id(order) + "/financial-records");
+          setFinancialHistory((previous) => ({ ...previous, [order.id]: records }));
+        })}>Show financial history</Action>}
+        {financialHistory[order.id] && <ul className="factory-list">{financialHistory[order.id].map((entry) => <li key={entry.ID}>
+          #{entry.ID} · {entry.KIND} · {amount(entry.AMOUNT)} · {String(entry.RECORD_DATE).slice(0, 10)}
+          {entry.REFERENCE ? ` · ${entry.REFERENCE}` : ` · Reverses #${entry.REVERSED_ID} · ${entry.REASON}`} · {entry.ACTOR}
+          {auth.factoryManager && entry.AMOUNT > 0 && !financialHistory[order.id].some((r) => r.REVERSED_ID === entry.ID) &&
+            <Form label="Reverse record" busy={pending} onSave={async (v) => {
+              const result = await post(id(order) + `/financial-records/${entry.ID}/reverse`, v, "Reversal recorded.");
+              if (result) setFinancialHistory((previous) => ({ ...previous, [order.id]: null }));
+            }}><Field label="Reason for reversal" name="reason" maxLength="250" /></Form>}
+        </li>)}</ul>}
         {management && <Action busy={pending} onClick={() => run(async () => {
           const cost = await request("/factory" + id(order) + "/cost");
           setCosts((previous) => ({ ...previous, [order.id]: cost }));
@@ -261,6 +282,11 @@ export default function FactoryWorkspace({ auth, request }) {
           #{unit.id} · {unit.material} · {unit.lengthMm} mm · {status(unit.status)} · Lot {unit.origin}
           {unit.parentId ? ` · Remnant from #${unit.parentId}` : unit.remnant ? " · Remnant" : ""}
           {unit.cost != null ? ` · ${amount(unit.cost)}` : ""}
+          {receiving && unit.status === "AVAILABLE" && !unit.parentId && !unit.remnant && <Form label="Return whole unit to supplier" busy={pending}
+            onSave={(v) => post(`/stock/${unit.id}/return`, v, "Supplier return recorded.")}>
+            <Field label="Supplier return reference" name="reference" maxLength="100" />
+            <Field label="Reason for return" name="reason" maxLength="250" />
+          </Form>}
         </li>)}</ul> : <p>No stock received.</p>}
       </Panel>
     </>}
@@ -315,7 +341,7 @@ export default function FactoryWorkspace({ auth, request }) {
           setScheduleDraft(result);
         }}>
           <Field label="Window start (factory time)" name="start" type="datetime-local" value="2027-01-12T09:00" />
-          <Field label="Window end (same day)" name="end" type="datetime-local" value="2027-01-12T18:00" />
+          <Field label="Window end (factory time)" name="end" type="datetime-local" value="2027-01-12T18:00" />
           <Field label="Estimated minutes per job" name="durationMinutes" type="number" min="1" max="1440" value="60" />
         </Form>
         {scheduleDraft && <div aria-live="polite">
@@ -415,6 +441,10 @@ export default function FactoryWorkspace({ auth, request }) {
         <h3>Audit events</h3>
         <ul className="factory-list">{history.audit.map((row) =>
           <li key={row.ID}>{row.ACTION} · {row.SUBJECT} · {row.ACTOR}{row.DETAIL ? ` · ${row.DETAIL}` : ""}</li>)}</ul>
+        <h3>Supplier returns</h3>
+        <ul className="factory-list">{history.returns.map((row) => <li key={row.STOCK_ID}>
+          Stock #{row.STOCK_ID} · {row.RETURN_REF} · {row.REASON} · {row.ACTOR}
+        </li>)}</ul>
         <h3>Stock movements</h3>
         <ul className="factory-list">{history.movements.map((row) =>
           <li key={row.ID}>{row.ACTION} · Stock #{row.STOCK_ID}{row.PLAN_ID ? ` · Plan #${row.PLAN_ID}` : ""} · {row.ACTOR}</li>)}</ul>
@@ -429,7 +459,9 @@ function CostSummary({ cost }) {
     <dl>
       <dt>Quoted revenue</dt><dd>{amount(cost.quotedRevenue)}</dd>
       <dt>Estimated order cost</dt><dd>{amount(cost.estimatedOrderCost)}</dd>
-      <dt>Actual material cost</dt><dd>{amount(cost.actualMaterialCost)}</dd>
+      <dt>Payments received</dt><dd>{amount(cost.paymentsReceived)}</dd>
+      <dt>Recorded order expenses</dt><dd>{amount(cost.recordedExpenses)}</dd>
+      <dt>Recorded material cost</dt><dd>{amount(cost.actualMaterialCost)}</dd>
       <dt>Conversion estimate from recorded time</dt><dd>{amount(cost.actualConversionCost)}</dd>
       <dt>Recorded direct cost including modeled conversion</dt><dd>{amount(cost.actualDirectCost)}</dd>
       <dt>Modeled contribution at dispatch</dt><dd>{amount(cost.modeledContribution)}</dd>
@@ -439,6 +471,6 @@ function CostSummary({ cost }) {
       <dt>Kerf loss</dt><dd>{mm(cost.actualKerfMm)}</dd>
     </dl>
     <p>INR. Material includes kerf and excludes reusable remnants. Conversion uses ₹600 per active hour.
-      Contribution excludes overhead, taxes, freight and payments.</p>
+      Contribution includes recorded expenses but excludes overhead and taxes. Payments do not change contribution; this is not statutory operating profit.</p>
   </div>;
 }

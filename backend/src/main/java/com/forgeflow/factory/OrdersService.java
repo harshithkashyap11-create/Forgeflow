@@ -91,6 +91,8 @@ class OrdersService {
         var actor = store.access.actor(username);
         actor.require(actor.manager() || actor.executive());
         var order = store.order(id);
+        BigDecimal payments = total(id, "PAYMENT");
+        BigDecimal expenses = total(id, "EXPENSE");
         long finished = (long) order.lengthMm() * order.quantity();
         var results = store.jdbc.query("""
             SELECT po.actual_material_cost, p.kerf_mm, p.status,
@@ -114,15 +116,77 @@ class OrdersService {
                     .divide(r.getBigDecimal(6), 0, RoundingMode.HALF_UP).longValueExact();
                 BigDecimal conversion = active == null ? null : ACTIVE_HOUR_RATE.multiply(BigDecimal.valueOf(active))
                     .divide(BigDecimal.valueOf(3600), 2, RoundingMode.HALF_UP);
-                BigDecimal direct = conversion == null || material == null ? null : material.add(conversion);
+                BigDecimal direct = conversion == null || material == null ? null : material.add(conversion).add(expenses);
                 BigDecimal contribution = direct == null || !"DISPATCHED".equals(order.status()) ? null
                     : order.sellingPrice().subtract(direct);
                 return new Cost("INR", order.sellingPrice(), order.quotedCost(), material, conversion, direct,
                     contribution, active, finished, inputShare, material == null ? null : finished + kerf,
-                    material == null ? null : kerf);
+                    material == null ? null : kerf, payments, expenses);
             }, id);
         return results.isEmpty() ? new Cost("INR", order.sellingPrice(), order.quotedCost(), null, null,
-            null, null, null, finished, null, null, null) : results.getFirst();
+            null, null, null, finished, null, null, null, payments, expenses) : results.getFirst();
+    }
+
+
+    private BigDecimal total(long order, String kind) {
+        return store.jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM order_financial_records WHERE order_id=? AND kind=?", BigDecimal.class, order, kind);
+    }
+
+    @Transactional
+    public Map<String, Long> financialRecord(String username, long order, FinancialInput input) {
+        if (input == null || !("PAYMENT".equals(input.kind()) || "EXPENSE".equals(input.kind())) || input.date() == null || input.date().getYear() < 1 || input.date().getYear() > 9999)
+            throw new IllegalArgumentException("Provide a payment or expense and date.");
+        BigDecimal amount = money(input.amount());
+        if (amount.signum() <= 0) throw new IllegalArgumentException("Amount must be positive.");
+        String reference = text(input.reference(), 100, "a unique reference");
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.manager());
+        var existingOrder = store.order(order);
+        state(existingOrder.sellingPrice() != null, "Record a quotation first.");
+        state(store.jdbc.queryForObject("SELECT COUNT(*) FROM order_financial_records WHERE reference=?", Integer.class, reference) == 0,
+            "That reference has already been recorded for a financial transaction.");
+        var keys = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        store.jdbc.update(c -> {
+            var p = c.prepareStatement("INSERT INTO order_financial_records (order_id,kind,amount,record_date,reference,actor,recorded_at) VALUES (?,?,?,?,?,?,?)", new String[]{"id"});
+            p.setLong(1, order); p.setString(2, input.kind()); p.setBigDecimal(3, amount);
+            p.setDate(4, java.sql.Date.valueOf(input.date())); p.setString(5, reference); p.setString(6, username); p.setTimestamp(7, store.now());
+            return p;
+        }, keys);
+        long id = java.util.Objects.requireNonNull(keys.getKey()).longValue();
+        store.audit(username, "FINANCIAL_RECORDED", "Order " + order, input.kind() + " " + reference + " INR " + amount);
+        store.lock.incrementVersion();
+        return Map.of("id", id);
+    }
+
+    @Transactional
+    public Map<String, Long> reverseFinancial(String username, long order, long record, Reason input) {
+        String reason = text(input.reason(), 250, "a reversal reason");
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.manager());
+        var entries = store.jdbc.queryForList("SELECT kind,amount FROM order_financial_records WHERE id=? AND order_id=? AND reversed_id IS NULL", record, order);
+        state(!entries.isEmpty(), "Original financial record was not found.");
+        state(store.jdbc.queryForObject("SELECT COUNT(*) FROM order_financial_records WHERE reversed_id=?", Integer.class, record) == 0,
+            "This record has already been reversed.");
+        var entry = entries.getFirst();
+        var keys = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        store.jdbc.update(c -> {
+            var p = c.prepareStatement("INSERT INTO order_financial_records (order_id,kind,amount,record_date,reversed_id,reason,actor,recorded_at) VALUES (?,?,?,?,?,?,?,?)", new String[]{"id"});
+            p.setLong(1,order); p.setString(2,(String)entry.get("KIND")); p.setBigDecimal(3,((BigDecimal)entry.get("AMOUNT")).negate());
+            p.setDate(4, java.sql.Date.valueOf(store.now().toLocalDateTime().toLocalDate())); p.setLong(5,record); p.setString(6,reason); p.setString(7,username); p.setTimestamp(8,store.now());
+            return p;
+        }, keys);
+        store.audit(username,"FINANCIAL_REVERSED","Order " + order,"Record " + record + ": " + reason);
+        store.lock.incrementVersion();
+        return Map.of("id", java.util.Objects.requireNonNull(keys.getKey()).longValue());
+    }
+
+    public java.util.List<Map<String,Object>> financialHistory(String username, long order) {
+        var actor = store.access.actor(username);
+        actor.require(actor.manager() || actor.executive());
+        store.order(order);
+        return store.jdbc.queryForList("SELECT id,kind,amount,record_date,reference,reversed_id,reason,actor,recorded_at FROM order_financial_records WHERE order_id=? ORDER BY id", order);
     }
 
     private void change(String username, long id, String status, String detail) {

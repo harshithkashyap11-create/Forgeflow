@@ -1,0 +1,40 @@
+-- Read-only assertions. Run with writers stopped, connected to an isolated test schema.
+WHENEVER OSERROR EXIT FAILURE
+WHENEVER SQLERROR EXIT SQL.SQLCODE
+SET SERVEROUTPUT ON
+DECLARE
+  n NUMBER;
+BEGIN
+  SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 8;
+  IF n <> 8 THEN RAISE_APPLICATION_ERROR(-20101, 'Expected schema versions 1 through 8'); END IF;
+  SELECT COUNT(*) INTO n FROM stock_returns r JOIN stock_units s ON s.id=r.stock_id
+    WHERE s.status <> 'AVAILABLE' OR s.parent_id IS NOT NULL;
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20102, 'A returned unit is not an available original receipt'); END IF;
+  SELECT COUNT(*) INTO n FROM order_financial_records r
+    JOIN order_financial_records o ON o.id=r.reversed_id
+    WHERE r.order_id<>o.order_id OR r.kind<>o.kind OR r.amount<>-o.amount OR o.reversed_id IS NOT NULL;
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20103, 'A financial reversal does not match its original'); END IF;
+  SELECT COUNT(*) INTO n FROM factory_plans p WHERE p.status='CONSUMED' AND
+    (SELECT COALESCE(SUM(s.cost - COALESCE(child.cost,0)),0)
+       FROM plan_bars b JOIN stock_units s ON s.id=b.stock_id
+       LEFT JOIN stock_units child ON child.parent_id=s.id WHERE b.plan_id=p.id)
+    <> (SELECT COALESCE(SUM(o.actual_material_cost),0) FROM plan_orders o WHERE o.plan_id=p.id);
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20104, 'Material values do not reconcile'); END IF;
+  SELECT COUNT(*) INTO n FROM stock_units s WHERE
+    (SELECT COALESCE(SUM(CASE WHEN m.action='RESERVE' THEN 1 WHEN m.action IN ('RELEASE','CONSUME') THEN -1 ELSE 0 END),0)
+       FROM stock_movements m WHERE m.stock_id=s.id) <> CASE WHEN s.status='RESERVED' THEN 1 ELSE 0 END;
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20125, 'Stock reservation movements do not reconcile'); END IF;
+  SELECT COUNT(*) INTO n FROM factory_plans p WHERE p.status='CONSUMED' AND EXISTS
+    (SELECT 1 FROM plan_orders o WHERE o.plan_id=p.id AND o.actual_material_cost IS NULL);
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20126, 'Consumed plan has missing material cost'); END IF;
+  SELECT COUNT(*) INTO n FROM plan_bars b JOIN factory_plans p ON p.id=b.plan_id JOIN stock_units s ON s.id=b.stock_id
+    WHERE p.status='CONSUMED' AND s.length_mm <> b.remnant_mm +
+      (SELECT COALESCE(SUM(c.quantity * (o.length_mm+p.kerf_mm)),0) FROM plan_cuts c
+       JOIN factory_orders o ON o.id=c.order_id WHERE c.plan_id=b.plan_id AND c.stock_id=b.stock_id);
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20127, 'Consumed plan lengths do not reconcile'); END IF;
+  SELECT COUNT(*) INTO n FROM stock_units s WHERE (SELECT COUNT(*) FROM stock_units child WHERE child.parent_id=s.id)>1;
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20128, 'A stock unit has duplicate remnants'); END IF;
+  DBMS_OUTPUT.PUT_LINE('Schema, stock movements, lengths, material values, returns and financial reversals passed these checks.');
+END;
+/
+EXIT SUCCESS

@@ -257,6 +257,8 @@ class AssignmentIntegrationTest {
         "INSERT INTO assignments (work_order, employee_id, machine_id, scheduled_start,"
             + " scheduled_end, status, created_by) VALUES ('SECRET-1', 99, 2, TIMESTAMP '2027-01-13"
             + " 10:00:00', TIMESTAMP '2027-01-13 12:00:00', 'ASSIGNED', 'other')");
+    jdbc.update("UPDATE assignments SET start_epoch=?,end_epoch=? WHERE work_order='SECRET-1'",
+        java.time.Instant.parse("2027-01-13T04:30:00Z").getEpochSecond(),java.time.Instant.parse("2027-01-13T06:30:00Z").getEpochSecond());
     try {
       var request =
           Map.of(

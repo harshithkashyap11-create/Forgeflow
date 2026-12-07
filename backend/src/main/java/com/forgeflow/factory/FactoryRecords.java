@@ -3,6 +3,7 @@ package com.forgeflow.factory;
 import com.forgeflow.algorithms.StockCutting;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.List;
 
 final class FactoryRecords {
@@ -10,6 +11,7 @@ final class FactoryRecords {
 
     record Enquiry(String customer, String material, int lengthMm, int quantity) {}
     record Quote(BigDecimal sellingPrice, BigDecimal estimatedCost) {}
+    record StockReturn(String reference, String reason) {}
     record Receipt(String material, String origin, int lengthMm, int units, BigDecimal unitCost) {}
     record Proposal(List<Long> orderIds, int kerfMm, StockCutting.Strategy strategy) {}
     record Compare(Proposal proposal, Long excludedStockId, Long currentPlanId) {}
@@ -29,10 +31,12 @@ final class FactoryRecords {
     record Inspection(int acceptedQuantity, String notes) {}
     record Reason(String reason) {}
     record Dispatch(String reference) {}
+    record FinancialInput(String kind, BigDecimal amount, LocalDate date, String reference) {}
     record Job(long id, String workOrder, long employeeId, long machineId, LocalDateTime scheduledStart,
                LocalDateTime scheduledEnd, String status) {}
     record Cost(String currency, BigDecimal quotedRevenue, BigDecimal estimatedOrderCost,
                 BigDecimal actualMaterialCost, BigDecimal actualConversionCost, BigDecimal actualDirectCost,
                 BigDecimal modeledContribution, Long allocatedActiveSeconds, long finishedLengthMm,
-                Long plannedInputShareMm, Long actualMaterialUsedMm, Long actualKerfMm) {}
+                Long plannedInputShareMm, Long actualMaterialUsedMm, Long actualKerfMm,
+                BigDecimal paymentsReceived, BigDecimal recordedExpenses) {}
 }

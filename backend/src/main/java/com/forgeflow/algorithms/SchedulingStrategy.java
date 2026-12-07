@@ -1,19 +1,26 @@
 package com.forgeflow.algorithms;
 
-import java.time.LocalDateTime;
-import java.time.LocalTime;
+import com.forgeflow.factorytime.AvailabilityRules;
+import java.time.*;
 import java.util.List;
+import java.util.Set;
 
-/** Pure scheduling input and output; timestamps are factory wall time. */
+/** Inputs are factory-local; algorithms resolve them strictly to instants in the configured zone. */
 public interface SchedulingStrategy {
-    record Job(String workOrder, String skill, long durationSeconds) {}
-    record Employee(long id, String skill, LocalTime shiftStart, LocalTime shiftEnd) {}
-    record Machine(long id, String skill) {}
-    record Booking(long employeeId, long machineId, LocalDateTime start, LocalDateTime end) {}
-    record Input(LocalDateTime start, LocalDateTime end, List<Job> jobs, List<Employee> employees,
-                 List<Machine> machines, List<Booking> bookings) {}
-    record Placement(String workOrder, long employeeId, long machineId, LocalDateTime start, LocalDateTime end) {}
-    record Unscheduled(String workOrder, String reason) {}
-    record Result(List<Placement> assignments, List<Unscheduled> unscheduled, boolean limitReached) {}
+    record Job(String workOrder,String skill,long durationSeconds) {}
+    record Employee(long id,String skill,LocalTime shiftStart,LocalTime shiftEnd,List<AvailabilityRules.Break> breaks) {
+        public Employee(long id,String skill,LocalTime start,LocalTime end) { this(id,skill,start,end,List.of()); }
+    }
+    record Machine(long id,String skill) {}
+    record Booking(long employeeId,long machineId,LocalDateTime start,LocalDateTime end) {}
+    record Input(LocalDateTime start,LocalDateTime end,List<Job> jobs,List<Employee> employees,
+                 List<Machine> machines,List<Booking> bookings,ZoneId zone,Set<LocalDate> holidays) {
+        public Input(LocalDateTime start,LocalDateTime end,List<Job> jobs,List<Employee> employees,List<Machine> machines,List<Booking> bookings) {
+            this(start,end,jobs,employees,machines,bookings,ZoneId.of("Asia/Kolkata"),Set.of());
+        }
+    }
+    record Placement(String workOrder,long employeeId,long machineId,LocalDateTime start,LocalDateTime end) {}
+    record Unscheduled(String workOrder,String reason) {}
+    record Result(List<Placement> assignments,List<Unscheduled> unscheduled,boolean limitReached) {}
     Result schedule(Input input);
 }

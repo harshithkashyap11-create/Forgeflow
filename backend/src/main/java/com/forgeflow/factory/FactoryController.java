@@ -71,7 +71,7 @@ class FactoryController {
             SELECT id,actor,action,subject,detail,recorded_at FROM factory_audit ORDER BY id DESC FETCH FIRST 200 ROWS ONLY
             """), "movements", store.jdbc.queryForList("""
             SELECT id,stock_id,plan_id,action,actor,recorded_at FROM stock_movements ORDER BY id DESC FETCH FIRST 200 ROWS ONLY
-            """));
+            """), "returns", store.jdbc.queryForList("SELECT stock_id,return_ref,reason,actor,recorded_at FROM stock_returns ORDER BY stock_id DESC FETCH FIRST 200 ROWS ONLY"));
     }
 
     @PostMapping("/orders")
@@ -97,9 +97,21 @@ class FactoryController {
     @GetMapping("/orders/{id}/cost")
     Cost cost(Principal principal, @PathVariable long id) { return orders.cost(principal.getName(), id); }
 
+    @GetMapping("/orders/{id}/financial-records")
+    List<Map<String,Object>> financialHistory(Principal principal, @PathVariable long id) { return orders.financialHistory(principal.getName(), id); }
+
+    @PostMapping("/orders/{id}/financial-records") @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Long> financialRecord(Principal principal, @PathVariable long id, @RequestBody FinancialInput input) { return orders.financialRecord(principal.getName(), id, input); }
+
+    @PostMapping("/orders/{id}/financial-records/{record}/reverse") @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Long> reverseFinancial(Principal principal, @PathVariable long id, @PathVariable long record, @RequestBody Reason input) { return orders.reverseFinancial(principal.getName(), id, record, input); }
+
     @PostMapping("/stock")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, Object> receive(Principal principal, @RequestBody Receipt input) { return inventory.receive(principal.getName(), input); }
+
+    @PostMapping("/stock/{id}/return") @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Long> returnStock(Principal principal, @PathVariable long id, @RequestBody StockReturn input) { return inventory.returnToSupplier(principal.getName(), id, input); }
 
     @PostMapping("/plans")
     @ResponseStatus(HttpStatus.CREATED)

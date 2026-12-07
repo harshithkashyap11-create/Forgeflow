@@ -40,4 +40,16 @@ class ScheduleProposalTest {
         assertThatThrownBy(() -> proposals.generate("worker", new ScheduleProposalService.Request(at(9), at(17), 3600)))
             .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     }
+    @Test void previewAndPublicationUseOvernightBreakAndHolidayRules() {
+        published();
+        jdbc.update("UPDATE employees SET shift_start='22:00',shift_end='06:00' WHERE id=1");
+        jdbc.update("UPDATE employees SET department='Sales' WHERE id=2");
+        jdbc.update("INSERT INTO factory_shift_breaks VALUES ('22:00','06:00','02:00','02:30')");
+        var start=LocalDateTime.parse("2027-01-13T01:45:00");
+        var draft=proposals.generate("manager",new ScheduleProposalService.Request(start,LocalDateTime.parse("2027-01-13T04:00:00"),1800));
+        assertThat(draft.result().assignments().getFirst().start()).isEqualTo(LocalDateTime.parse("2027-01-13T02:30:00"));
+        proposals.publish("manager",draft.id());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM assignments WHERE work_order='CUT-1048' AND status='ASSIGNED'",Integer.class)).isEqualTo(1);
+    }
+
 }

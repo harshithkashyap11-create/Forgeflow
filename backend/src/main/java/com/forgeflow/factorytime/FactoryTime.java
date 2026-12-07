@@ -19,4 +19,21 @@ public class FactoryTime {
     }
 
     public String zone() { return zone.getId(); }
+    public java.time.ZoneId zoneId() { return zone; }
+    public java.time.Instant instant(LocalDateTime local) { return new AvailabilityRules().resolve(local, zone); }
+    public LocalDateTime local(java.time.Instant instant) { return LocalDateTime.ofInstant(instant, zone); }
+
+    /** Legacy wall-time scheduling cannot safely order slots through a zone transition. */
+    public void requireUnambiguousLegacyInterval(LocalDateTime start, LocalDateTime end) {
+        var rules = zone.getRules();
+        var startOffsets = rules.getValidOffsets(start);
+        var endOffsets = rules.getValidOffsets(end);
+        if (startOffsets.size() != 1 || endOffsets.size() != 1)
+            throw new IllegalArgumentException("Assignment intersects an ambiguous or missing time-zone transition; choose an unambiguous slot.");
+        var from = start.toInstant(startOffsets.getFirst());
+        var until = end.toInstant(endOffsets.getFirst());
+        var transition = rules.nextTransition(from);
+        if (!from.isBefore(until) || (transition != null && transition.getInstant().isBefore(until)))
+            throw new IllegalArgumentException("Assignment crosses a time-zone transition; choose a slot on one side of it.");
+    }
 }

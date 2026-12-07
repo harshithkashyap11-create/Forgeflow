@@ -43,6 +43,26 @@ class InventoryPlanningService {
         return Map.of("firstStockId", first, "units", input.units());
     }
 
+    @Transactional
+    public Map<String, Long> returnToSupplier(String username, long stockId, StockReturn input) {
+        String reference = text(input.reference(), 100, "a unique supplier return reference");
+        String reason = text(input.reason(), 250, "a return reason");
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.operations("Inventory"));
+        var units = store.jdbc.queryForList("SELECT status,parent_id,length_mm,cost,origin_ref FROM stock_units WHERE id=?", stockId);
+        state(!units.isEmpty(), "Stock unit was not found.");
+        var unit = units.getFirst();
+        state("AVAILABLE".equals(unit.get("STATUS")) && unit.get("PARENT_ID") == null,
+            "Only an available, intact original receipt can be returned to the supplier.");
+        state(store.jdbc.queryForObject("SELECT COUNT(*) FROM stock_returns WHERE stock_id=? OR return_ref=?", Integer.class, stockId, reference) == 0,
+            "Stock or return reference has already been returned.");
+        store.jdbc.update("INSERT INTO stock_returns (stock_id,return_ref,reason,actor,recorded_at) VALUES (?,?,?,?,?)", stockId, reference, reason, username, store.now());
+        store.audit(username, "STOCK_RETURNED", "Stock " + stockId, reference + ": " + reason);
+        store.lock.incrementVersion();
+        return Map.of("stockId", stockId);
+    }
+
     public PlanningInput input(Proposal request) { return input(request, null); }
 
     PlanningInput input(Proposal request, PlanView current) {
@@ -219,7 +239,7 @@ class InventoryPlanningService {
     }
 
     private void setStock(long id, String before, String after) {
-        state(store.jdbc.update("UPDATE stock_units SET status=? WHERE id=? AND status=?", after, id, before) == 1,
+        state(store.jdbc.update("UPDATE stock_units SET status=? WHERE id=? AND status=? AND NOT EXISTS (SELECT 1 FROM stock_returns r WHERE r.stock_id=stock_units.id)", after, id, before) == 1,
             "Stock unit " + id + " is no longer " + before.toLowerCase(java.util.Locale.ROOT) + ".");
     }
 

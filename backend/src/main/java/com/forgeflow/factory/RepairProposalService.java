@@ -4,6 +4,8 @@ import com.forgeflow.algorithms.GreedyScheduler;
 import com.forgeflow.algorithms.SchedulingStrategy;
 import com.forgeflow.assignments.AssignmentRequest;
 import com.forgeflow.assignments.AssignmentService;
+import com.forgeflow.factorytime.FactoryTime;
+import com.forgeflow.factorytime.FactoryCalendar;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -26,8 +28,10 @@ class RepairProposalService {
                  SchedulingStrategy.Result result, long moved, int unscheduled) {}
     private final FactoryStore store;
     private final AssignmentService assignments;
+    private final FactoryTime time;
+    private final FactoryCalendar calendar;
     private final Map<String,Draft> drafts = new LinkedHashMap<>();
-    RepairProposalService(FactoryStore store, AssignmentService assignments) { this.store=store; this.assignments=assignments; }
+    RepairProposalService(FactoryStore store, AssignmentService assignments, FactoryTime time, FactoryCalendar calendar) { this.store=store; this.assignments=assignments; this.time=time; this.calendar=calendar; }
 
     Draft preview(String username, Request req) {
         return calculate(username, req, false);
@@ -51,8 +55,6 @@ class RepairProposalService {
         if (req.kind().equals("DELAY")) {
             delayed=rows.stream().filter(j->j.id()==req.resourceId()).findFirst().orElseThrow(()->new IllegalArgumentException("Choose an active cutting assignment to delay."));
             if (!delayed.status().equals("ASSIGNED")) throw new IllegalArgumentException("Started or paused work cannot be silently delayed or reassigned.");
-            if (!delayed.scheduledStart().toLocalDate().equals(req.start().toLocalDate()))
-                throw new IllegalArgumentException("Use the delayed assignment's factory date as the planning day.");
             if (req.delayedUntil()==null || req.delayedUntil().isBefore(delayed.scheduledStart()) || req.delayedUntil().getNano()!=0)
                 throw new IllegalArgumentException("Enter a whole-second delayed start no earlier than the existing start.");
         } else {
@@ -67,7 +69,7 @@ class RepairProposalService {
                 case "MACHINE" -> j.machineId()==req.resourceId();
                 default -> (j.employeeId()==target.employeeId() || j.machineId()==target.machineId()) && !j.scheduledStart().isBefore(target.scheduledStart());
             };
-            if (matches && j.scheduledStart().toLocalDate().equals(req.start().toLocalDate())) {
+            if (matches && time.instant(j.scheduledStart()).isBefore(time.instant(req.end())) && time.instant(j.scheduledEnd()).isAfter(time.instant(req.start()))) {
                 if (j.status().equals("ASSIGNED")) affected.add(j); else protectedJobs.add(j);
             }
         }
@@ -75,7 +77,7 @@ class RepairProposalService {
         var employees=store.jdbc.query("""
             SELECT e.id,e.skill,e.shift_start,e.shift_end FROM employees e WHERE e.department='Cutting'
             AND NOT EXISTS (SELECT 1 FROM resource_disruptions d WHERE d.kind='EMPLOYEE' AND d.resource_id=e.id) ORDER BY e.id
-            """,(r,n)->new SchedulingStrategy.Employee(r.getLong(1),r.getString(2),LocalTime.parse(r.getString(3)),LocalTime.parse(r.getString(4))));
+            """,(r,n)->new SchedulingStrategy.Employee(r.getLong(1),r.getString(2),LocalTime.parse(r.getString(3)),LocalTime.parse(r.getString(4)),calendar.breaks(r.getString(3),r.getString(4))));
         var machines=store.jdbc.query("""
             SELECT m.id,m.skill FROM machines m WHERE m.active=1 AND NOT EXISTS
             (SELECT 1 FROM resource_disruptions d WHERE d.kind='MACHINE' AND d.resource_id=m.id) ORDER BY m.id
@@ -88,9 +90,9 @@ class RepairProposalService {
                 List.of("IN_PROGRESS","PAUSED").contains(r[5]) ? req.start() : (LocalDateTime)r[3],
                 List.of("IN_PROGRESS","PAUSED").contains(r[5]) ? req.end() : (LocalDateTime)r[4])).toList();
         state(version==store.lock.version(),"Factory data changed while reading the snapshot. Try again.");
-        var jobs=affected.stream().map(j->new SchedulingStrategy.Job(j.workOrder(),"CUTTING",Duration.between(j.scheduledStart(),j.scheduledEnd()).getSeconds())).toList();
+        var jobs=affected.stream().map(j->new SchedulingStrategy.Job(j.workOrder(),"CUTTING",Duration.between(time.instant(j.scheduledStart()),time.instant(j.scheduledEnd())).getSeconds())).toList();
         LocalDateTime start=req.kind().equals("DELAY") && req.delayedUntil().isAfter(req.start()) ? req.delayedUntil() : req.start();
-        var result=new GreedyScheduler().schedule(new SchedulingStrategy.Input(start,req.end(),jobs,employees,machines,bookings));
+        var result=new GreedyScheduler().schedule(new SchedulingStrategy.Input(start,req.end(),jobs,employees,machines,bookings,time.zoneId(),calendar.holidays()));
         state(version==store.lock.version(),"Factory data changed during calculation. Try again.");
         long moved=result.assignments().stream().filter(p->affected.stream().anyMatch(j->j.workOrder().equals(p.workOrder())
             && (j.employeeId()!=p.employeeId() || j.machineId()!=p.machineId() || !j.scheduledStart().equals(p.start()) || !j.scheduledEnd().equals(p.end())))).count();

@@ -12,6 +12,8 @@ The server derives employee identity and department from the enabled database ac
 | Add or edit employees/machines, add catalog entries, provision or disable ordinary accounts | — | — | Yes | — |
 | Create enquiries and record quotes | Sales | Sales | Yes | Read only |
 | Approve a quote | — | — | Yes | Yes |
+| Record or reverse payments and order expenses | — | — | Yes | Read only |
+| Return an available original stock unit to supplier | Inventory | Inventory | Yes | Read only |
 | Receive material | Inventory | Inventory | Yes | Read only |
 | Generate, approve or cancel a cutting plan | — | Cutting | Yes | Read only |
 | Dispatch an accepted order | Dispatch | Dispatch | Yes | Read only |

@@ -1,0 +1,52 @@
+# Oracle integration verification
+
+This workflow is prepared but has **not been executed against Oracle** in this environment. H2 checks do not establish Oracle behavior. It uses the existing SQL scripts, Oracle JDBC driver, Maven and SQL*Plus or SQLcl; no migration framework or container dependency is required.
+
+## Isolation and credentials
+
+An Oracle administrator should create **three new, empty, disposable schemas**, such as `FF_TEST_FRESH`, `FF_TEST_V3` and `FF_TEST_V5`, each with the privileges and quota described in [DATABASE.md](DATABASE.md). Connect as each schema owner, not through `ALTER SESSION SET CURRENT_SCHEMA`. Stop all other writers and never point this workflow at a real factory schema. The scripts check the `FF_TEST_` prefix, session owner and empty-table condition before creating the fixture schema. The Java tests check the prefix and session owner before writing. These checks are safeguards, not a substitute for isolation.
+
+Use SQL*Plus or SQLcl interactively so that passwords are prompted without appearing in command arguments or shell history. Do not include credentials in the JDBC URL, scripts, logs or screenshots. To configure the Java run in a private shell, use the variables documented in [DATABASE.md](DATABASE.md); set the password interactively, for example:
+
+```sh
+read -r -s -p 'Disposable schema password: ' FORGEFLOW_DB_PASSWORD; printf '\n'
+export FORGEFLOW_DB_PASSWORD
+```
+
+Set `FORGEFLOW_DB_USER` to `FF_TEST_FRESH` and `FORGEFLOW_DB_URL` to the Oracle JDBC URL without embedded credentials. Do not enable shell tracing. Avoid recording console output containing database connection details.
+
+## Fresh installation and upgrades
+
+Start SQL*Plus or SQLcl from the project's `database/` directory and connect interactively to each schema in turn. Each command exits the client with a nonzero status on SQL or OS failure; reconnect between runs.
+
+1. In `FF_TEST_FRESH`, run `@verification/check-fresh.sql`. It checks the empty-schema guard, runs the ordinary fresh install and fictional demo seed, and asserts the schema history, manager and lock row, then runs reconciliation assertions.
+2. In `FF_TEST_V3`, run `@verification/check-v3-upgrade.sql`. It creates a representative version 3 schema with an account, assignment and audit record, runs the existing version 3 upgrade, and asserts their values and history survive.
+3. In `FF_TEST_V5`, run `@verification/check-v5-upgrade.sql`. It creates version 5 using the original versioned scripts, adds a fictional planned order, reserved unit, plan, cuts and movement, upgrades it, and checks those commitments and the legacy account and assignment. The version 5 fixture intentionally does not use the current fresh-install entry point, which already applies later versions.
+4. Reconnect to each upgraded schema and run `@verification/reconcile.sql` with writers stopped. It checks selected stock movement, length, material value, return and financial-reversal invariants. The checks are assertions over the current rows, not a full accounting audit or proof of every historical workflow.
+
+Oracle DDL commits implicitly. A failed script may leave a partial schema. Do not rerun it blindly: inspect the failure and recreate the **disposable** schema before retrying. The scripts create no production rollback mechanism. A real deployment needs a backup and an operator-reviewed recovery plan.
+
+## Separate-transaction and rollback tests
+
+With `FF_TEST_FRESH` seeded by the fresh check and the three database variables set for that schema, run:
+
+```sh
+(cd backend && FORGEFLOW_ORACLE_TEST=1 ./mvnw \
+  -Dtest=OracleAssignmentRaceTest,OraclePublicationRaceTest,OracleFactoryTransactionVerificationTest test)
+```
+
+The tests use actual service transactions and two worker threads for competing employee/machine assignments, stock reservations, schedule publication and repair publication. They assert that only one competing commitment succeeds. They also inject a temporary audit constraint to verify financial-record and planning-version rollback, and exercise a fictional receipt, reservation, consumption, remnant, supplier return, payment, expense and contribution reconciliation. The audit constraint is created and dropped only in the disposable schema; Oracle DDL commits, so do not run that test on a real schema.
+
+The verification tests leave some uniquely tagged fictional orders, stock, plans, financial records, audit rows and incremented planning versions in the test schema so that reconciliation can be inspected. They remove the temporary audit constraint and clean up the assignment, publication and repair race fixtures. On interruption, a temporary constraint or fixtures may remain; inspect the disposable schema or recreate it before retrying. No credentials are passed as Maven arguments. Run `@verification/reconcile.sql` again in `FF_TEST_FRESH` after the tests.
+
+For an independent local check of the same stock, repair, rollback and financial test logic, run:
+
+```sh
+(cd backend && ./mvnw -Dtest=LocalFactoryTransactionVerificationTest test)
+```
+
+This uses H2 and is useful for catching regressions in the test logic and services. It is **not** an Oracle result. The default full backend suite skips the opt-in Oracle classes unless `FORGEFLOW_ORACLE_TEST=1` is present.
+
+## Record results and clean up
+
+Record the Oracle and JDBC versions, each script's exit status, test counts and the final reconciliation result, without credentials. Report any failures and partial cleanup. Once results are captured, have the administrator drop only the three disposable test schemas and their test data according to local policy; never drop or reset a production schema. If Oracle is unavailable, report all Oracle install, upgrade, transaction and reconciliation checks as unverified rather than substituting H2 results.

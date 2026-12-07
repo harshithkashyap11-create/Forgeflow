@@ -2,6 +2,7 @@ package com.forgeflow.assignments;
 
 import com.forgeflow.concurrency.PlanningLockRepository;
 import com.forgeflow.factorytime.FactoryTime;
+import com.forgeflow.factorytime.FactoryCalendar;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -21,8 +22,10 @@ public class AssignmentService {
   private final JdbcTemplate jdbc;
   private final PlanningLockRepository lock;
   private final FactoryTime time;
+  private final FactoryCalendar calendar;
 
-  public AssignmentService(JdbcTemplate jdbc, PlanningLockRepository lock, FactoryTime time) {
+  public AssignmentService(JdbcTemplate jdbc, PlanningLockRepository lock, FactoryTime time, FactoryCalendar calendar) {
+    this.calendar = calendar;
     this.time = time;
     this.jdbc = jdbc;
     this.lock = lock;
@@ -97,14 +100,16 @@ public class AssignmentService {
           PreparedStatement p =
               connection.prepareStatement(
                   "INSERT INTO assignments (work_order, employee_id, machine_id, scheduled_start,"
-                      + " scheduled_end, status, created_by) VALUES (?, ?, ?, ?, ?, 'ASSIGNED', ?)",
+                      + " scheduled_end, status, created_by, start_epoch, end_epoch) VALUES (?, ?, ?, ?, ?, 'ASSIGNED', ?, ?, ?)",
                   new String[] {"id"});
           p.setString(1, request.workOrder());
           p.setLong(2, request.employeeId());
           p.setLong(3, request.machineId());
-          p.setTimestamp(4, Timestamp.valueOf(request.scheduledStart()));
-          p.setTimestamp(5, Timestamp.valueOf(request.scheduledEnd()));
+          p.setObject(4, request.scheduledStart());
+          p.setObject(5, request.scheduledEnd());
           p.setString(6, actor);
+          p.setLong(7, time.instant(request.scheduledStart()).getEpochSecond());
+          p.setLong(8, time.instant(request.scheduledEnd()).getEpochSecond());
           return p;
         },
         keys);
@@ -140,6 +145,11 @@ public class AssignmentService {
       throw new IllegalArgumentException(
           "Assignment times must use whole seconds and years from 0001 through 9999.");
     }
+    var startInstant=time.instant(r.scheduledStart());
+    var endInstant=time.instant(r.scheduledEnd());
+    if (!startInstant.isBefore(endInstant)) throw new IllegalArgumentException("Assignment end must be after its start in factory time.");
+    if (jdbc.queryForObject("SELECT COUNT(*) FROM assignments WHERE status IN ('ASSIGNED','IN_PROGRESS','PAUSED') AND (start_epoch IS NULL OR end_epoch IS NULL)",Integer.class)>0)
+      throw new IllegalStateException("An existing commitment lacks instant values; stop writers and complete the migration.");
     var employees =
         jdbc.queryForList(
             "SELECT skill, shift_start, shift_end FROM employees WHERE id = ? AND department ="
@@ -172,33 +182,28 @@ public class AssignmentService {
       reject("Employee or machine is occupied by started or paused work.");
     LocalTime shiftStart = LocalTime.parse((String) employee.get("SHIFT_START"));
     LocalTime shiftEnd = LocalTime.parse((String) employee.get("SHIFT_END"));
-    if (!r.scheduledStart().toLocalDate().equals(r.scheduledEnd().toLocalDate())
-        || r.scheduledStart().toLocalTime().isBefore(shiftStart)
-        || r.scheduledEnd().toLocalTime().isAfter(shiftEnd))
-      reject("Assignment must fit within the employee's shift.");
+    if (!calendar.available(shiftStart.toString(),shiftEnd.toString(),startInstant,endInstant))
+      reject("Assignment must fit the employee shift and avoid breaks and holidays.");
     if (jdbc.queryForObject(
             "SELECT COUNT(*) FROM assignments WHERE work_order = ? AND status IN"
                 + " ('ASSIGNED','IN_PROGRESS','PAUSED')",
             Integer.class,
             r.workOrder())
         > 0) reject("This work order already has an active assignment.");
-    var conflicts = conflicts(r, r.scheduledStart(), r.scheduledEnd());
+    var conflicts = conflicts(r, startInstant, endInstant);
     if (!conflicts.isEmpty()) {
-      Duration duration = Duration.between(r.scheduledStart(), r.scheduledEnd());
-      LocalDateTime candidate = r.scheduledStart();
+      Duration duration = Duration.between(startInstant, endInstant);
+      java.time.Instant candidateInstant = startInstant;
       while (true) {
-        var overlapping = conflicts(r, candidate, candidate.plus(duration));
+        var overlapping = conflicts(r, candidateInstant, candidateInstant.plus(duration));
         if (overlapping.isEmpty()) break;
-        candidate =
-            overlapping.stream()
-                .map(Booking::scheduledEnd)
-                .max(LocalDateTime::compareTo)
-                .orElseThrow();
+        candidateInstant = overlapping.stream().map(Booking::endInstant).max(java.time.Instant::compareTo).orElseThrow();
       }
-      LocalDateTime end = candidate.plus(duration);
-      if (!candidate.toLocalDate().equals(r.scheduledStart().toLocalDate())
-          || !end.toLocalDate().equals(candidate.toLocalDate())
-          || end.toLocalTime().isAfter(shiftEnd)) {
+      LocalDateTime candidate = time.local(candidateInstant);
+      LocalDateTime end = time.local(candidateInstant.plus(duration));
+      try { if (!time.instant(candidate).equals(candidateInstant) || !time.instant(end).equals(candidateInstant.plus(duration))) candidate = null; }
+      catch (IllegalArgumentException ambiguous) { candidate = null; }
+      if (candidate == null || !calendar.available(shiftStart.toString(),shiftEnd.toString(),candidateInstant,candidateInstant.plus(duration))) {
         candidate = null;
         end = null;
       }
@@ -223,6 +228,7 @@ public class AssignmentService {
       long machineId,
       LocalDateTime scheduledStart,
       LocalDateTime scheduledEnd,
+      java.time.Instant endInstant,
       String department) {
     Map<String, Object> visibleDetails() {
       if (!"Cutting".equals(department)) {
@@ -244,13 +250,13 @@ public class AssignmentService {
     }
   }
 
-  private List<Booking> conflicts(AssignmentRequest r, LocalDateTime start, LocalDateTime end) {
+  private List<Booking> conflicts(AssignmentRequest r, java.time.Instant start, java.time.Instant end) {
     return jdbc.query(
         "SELECT a.id, a.work_order, a.employee_id, a.machine_id, a.scheduled_start,"
-            + " a.scheduled_end, e.department FROM assignments a JOIN employees e ON e.id ="
+            + " a.scheduled_end, a.end_epoch, e.department FROM assignments a JOIN employees e ON e.id ="
             + " a.employee_id WHERE a.status IN ('ASSIGNED','IN_PROGRESS','PAUSED') AND"
-            + " (a.employee_id = ? OR a.machine_id = ?) AND a.scheduled_start < ? AND"
-            + " a.scheduled_end > ? ORDER BY a.scheduled_start",
+            + " (a.employee_id = ? OR a.machine_id = ?) AND a.start_epoch < ? AND"
+            + " a.end_epoch > ? ORDER BY a.start_epoch",
         (row, n) ->
             new Booking(
                 row.getLong(1),
@@ -259,11 +265,12 @@ public class AssignmentService {
                 row.getLong(4),
                 row.getTimestamp(5).toLocalDateTime(),
                 row.getTimestamp(6).toLocalDateTime(),
-                row.getString(7)),
+                java.time.Instant.ofEpochSecond(row.getLong(7)),
+                row.getString(8)),
         r.employeeId(),
         r.machineId(),
-        Timestamp.valueOf(end),
-        Timestamp.valueOf(start));
+        end.getEpochSecond(),
+        start.getEpochSecond());
   }
 
   private void reject(String message) {

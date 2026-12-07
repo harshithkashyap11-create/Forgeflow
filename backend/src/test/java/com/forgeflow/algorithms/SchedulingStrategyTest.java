@@ -43,4 +43,18 @@ class SchedulingStrategyTest {
             assertThat(result.unscheduled().getFirst().reason()).contains("feasibility is unknown");
         } finally { Thread.interrupted(); }
     }
+    @Test void overnightSchedulingSkipsBreakAndHolidayUsingFactoryInstants() {
+        var zone=java.time.ZoneId.of("Asia/Kolkata");
+        var shift=new SchedulingStrategy.Employee(1,"CUTTING",LocalTime.of(22,0),LocalTime.of(6,0),
+            List.of(new com.forgeflow.factorytime.AvailabilityRules.Break(LocalTime.of(2,0),LocalTime.of(2,30))));
+        var input=new SchedulingStrategy.Input(LocalDateTime.parse("2027-01-12T23:30:00"),LocalDateTime.parse("2027-01-13T05:00:00"),
+            List.of(new SchedulingStrategy.Job("A","CUTTING",7200),new SchedulingStrategy.Job("B","CUTTING",3600)),
+            List.of(shift),List.of(new SchedulingStrategy.Machine(1,"CUTTING")),List.of(),zone,java.util.Set.of());
+        var result=new GreedyScheduler().schedule(input);
+        assertThat(result.assignments().get(0).start()).isEqualTo(LocalDateTime.parse("2027-01-12T23:30:00"));
+        assertThat(result.assignments().get(1).start()).isEqualTo(LocalDateTime.parse("2027-01-13T02:30:00"));
+        var holiday=new SchedulingStrategy.Input(input.start(),input.end(),input.jobs(),input.employees(),input.machines(),List.of(),zone,java.util.Set.of(java.time.LocalDate.of(2027,1,13)));
+        assertThat(new GreedyScheduler().schedule(holiday).assignments()).isEmpty();
+    }
+
 }

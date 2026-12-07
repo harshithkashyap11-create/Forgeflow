@@ -15,6 +15,7 @@ React and Bootstrap call a Spring Boot modular monolith. Spring serves the built
 | `stock_units`, `stock_movements` | Exclusive received units, available/reserved/consumed state, parent stock, lot, carried cost and movement history. |
 | `factory_plans`, `plan_orders`, `plan_bars`, `plan_cuts` | Immutable proposal contents, identified stock, quantity and remnant calculations, then approval and publication state. |
 | `work_orders`, `assignments`, `resource_disruptions`, `production_runs` | Published commitments, dated resource slots, active outages and start or pause clock. One published cutting batch creates one cutting work order. |
+| `order_financial_records`, `stock_returns` | Append-only payments, expenses, reversals and whole-unit supplier returns. |
 | `factory_audit`, `assignment_audit`, `workforce_audit` | Attributable state changes committed with the work they describe. |
 
 ## Lock order and isolation
@@ -30,7 +31,7 @@ Serializing writers simplifies validation and makes a single shared resource saf
 
 All money is decimal INR with a maximum of two fractional digits for posted quotes and unit costs. Material charged to an order is issued unit cost less reusable remnant value, allocated by the length it consumes including kerf. Rounding uses cumulative shares sorted by order ID so the total matches to the paisa. Remnants carry the balance at their original rate, with rounding on issue. The milestone assumes actual usage matches the recorded cut plan; there is no independent physical measurement input.
 
-The estimated cost is recorded with the quote. Active production seconds are recorded across start, pause and resume. A batch splits measured time by finished piece length. The conversion amount uses a demo rate of INR 600 per active hour. Modeled contribution at dispatch is quoted revenue less material and modeled conversion. It does not track payments, expenses, burden, wages or statutory profit.
+The estimated cost is recorded with the quote. Active production seconds are recorded across start, pause and resume. A batch splits measured time by finished piece length. The conversion amount uses a demo rate of INR 600 per active hour. Modeled contribution at dispatch is quoted revenue less material, recorded order expenses and modeled conversion. Payments are tracked separately and do not change contribution. The result excludes burden, wages and statutory profit. Financial references are unique across payments and expenses; corrections are full append-only reversals with a reason. A manager may then enter a new record with a new reference.
 
 Schedules and operation timestamps use factory wall time in the configured IANA zone, default `Asia/Kolkata`. Keep that setting consistent across the deployment. Demo execution permits recording a scheduled assignment outside its time slot so the faculty walkthrough can run on any day. Exclusive resource checks still apply.
 
@@ -41,3 +42,7 @@ Basic credentials are only retained in the current page's memory. Mutating calls
 ## Schedule proposals and scenarios
 
 The standalone scheduling interface consumes a bounded, version-checked factory snapshot. The schedule and repair services calculate outside the lock and retain at most 256 temporary, owner-bound proposals apiece in server memory. Publication locks the factory row first, rechecks identity and snapshot version, and commits through the existing assignment validator and audit tables in one transaction. An informational disruption scenario runs the same repair calculation without retaining a proposal or changing database records. See [scheduling notes](algorithms/SCHEDULING.md) for scope, interruption and time limitations.
+
+## Supplier returns
+
+An Inventory operator or factory manager may return a whole, available original receipt to its supplier. The return ledger carries the original unit ID, length, lot and full original carrying cost through the linked stock record. A unique return row removes the unit from the planning pool; the underlying legacy status remains AVAILABLE and must always be interpreted together with `stock_returns`. Reserved units, consumed units and remnants are ineligible. Return insertion, audit, and version change share the planning lock and transaction. This records physical removal, not a supplier refund or accounting journal. A previously released reservation may be returned once it is available.

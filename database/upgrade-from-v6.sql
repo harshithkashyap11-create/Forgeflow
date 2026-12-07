@@ -1,0 +1,8 @@
+WHENEVER OSERROR EXIT FAILURE ROLLBACK
+WHENEVER SQLERROR EXIT SQL.SQLCODE ROLLBACK
+@@migrations/V007__stock_returns.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (7,'Stock returns');
+COMMIT;
+@@migrations/V008__assignment_instants.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (8,'Assignment instants and factory calendar');
+COMMIT;

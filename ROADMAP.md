@@ -12,3 +12,7 @@ The specification's broader roadmap includes procurement approvals, multiple man
 ### Current partial exact-search work
 
 Bounded exact cutting comparison is available in the cutting planner; it does not solve finite or mixed stock. Production provides versioned schedule and disruption-repair previews and explicit publication. The scenario tab supports the same repair calculation without live writes. These are restricted single-day heuristics; see [scheduling notes](docs/algorithms/SCHEDULING.md). Future work includes per-job duration estimates, multi-day/dependency scheduling, persistent drafts and broader disruption propagation.
+
+### Financial and return work in progress
+
+Payments and expenses have an append-only ledger with full reversals and unique references. Whole available original units can be returned to suppliers; the linked return ledger excludes them from stock planning. An Oracle verification workflow and opt-in integration tests are prepared but have not been executed against Oracle. Stock/value reconciliation reporting, instant-based scheduling, overnight shifts, breaks and holidays remain unfinished.

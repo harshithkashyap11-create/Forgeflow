@@ -4,6 +4,8 @@ import com.forgeflow.algorithms.GreedyScheduler;
 import com.forgeflow.algorithms.SchedulingStrategy;
 import com.forgeflow.assignments.AssignmentRequest;
 import com.forgeflow.assignments.AssignmentService;
+import com.forgeflow.factorytime.FactoryTime;
+import com.forgeflow.factorytime.FactoryCalendar;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.LinkedHashMap;
@@ -20,8 +22,10 @@ class ScheduleProposalService {
     record Draft(String id, long version, String owner, Request input, SchedulingStrategy.Result result) {}
     private final FactoryStore store;
     private final AssignmentService assignments;
+    private final FactoryTime time;
+    private final FactoryCalendar calendar;
     private final Map<String, Draft> drafts = new LinkedHashMap<>();
-    ScheduleProposalService(FactoryStore store, AssignmentService assignments) { this.store = store; this.assignments = assignments; }
+    ScheduleProposalService(FactoryStore store, AssignmentService assignments, FactoryTime time, FactoryCalendar calendar) { this.store=store; this.assignments=assignments; this.time=time; this.calendar=calendar; }
 
     Draft generate(String username, Request request) {
         var actor = store.access.actor(username);
@@ -38,7 +42,7 @@ class ScheduleProposalService {
             SELECT e.id,e.skill,e.shift_start,e.shift_end FROM employees e WHERE e.department='Cutting'
             AND NOT EXISTS (SELECT 1 FROM resource_disruptions d WHERE d.kind='EMPLOYEE' AND d.resource_id=e.id)
             ORDER BY e.id
-            """, (r,n) -> new SchedulingStrategy.Employee(r.getLong(1),r.getString(2),LocalTime.parse(r.getString(3)),LocalTime.parse(r.getString(4))));
+            """, (r,n) -> new SchedulingStrategy.Employee(r.getLong(1),r.getString(2),LocalTime.parse(r.getString(3)),LocalTime.parse(r.getString(4)),calendar.breaks(r.getString(3),r.getString(4))));
         var machines = store.jdbc.query("""
             SELECT m.id,m.skill FROM machines m WHERE m.active=1 AND NOT EXISTS
             (SELECT 1 FROM resource_disruptions d WHERE d.kind='MACHINE' AND d.resource_id=m.id) ORDER BY m.id
@@ -50,7 +54,7 @@ class ScheduleProposalService {
                 List.of("IN_PROGRESS","PAUSED").contains(r.getString(5)) ? request.start() : r.getTimestamp(3).toLocalDateTime(),
                 List.of("IN_PROGRESS","PAUSED").contains(r.getString(5)) ? request.end() : r.getTimestamp(4).toLocalDateTime()));
         state(version == store.lock.version(), "Factory data changed while reading the snapshot. Try again.");
-        var result = new GreedyScheduler().schedule(new SchedulingStrategy.Input(request.start(), request.end(), jobs, employees, machines, bookings));
+        var result = new GreedyScheduler().schedule(new SchedulingStrategy.Input(request.start(), request.end(), jobs, employees, machines, bookings, time.zoneId(), calendar.holidays()));
         state(version == store.lock.version(), "Factory data changed during calculation. Try again.");
         var draft = new Draft(UUID.randomUUID().toString(), version, username, request, result);
         synchronized (drafts) {

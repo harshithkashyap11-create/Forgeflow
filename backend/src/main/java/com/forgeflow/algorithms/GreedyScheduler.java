@@ -1,71 +1,76 @@
 package com.forgeflow.algorithms;
 
-import java.time.LocalDateTime;
-import java.time.Duration;
+import com.forgeflow.factorytime.AvailabilityRules;
+import java.time.*;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 
-/** Earliest feasible slot, deterministic by job, then employee and machine ID. */
+/** Earliest feasible slot on the instant timeline, deterministic by job and resource ID. */
 public final class GreedyScheduler implements SchedulingStrategy {
-    private static final long MAX_OPERATIONS = 2_000_000;
+    private static final long MAX_OPERATIONS=2_000_000;
+    private record Reservation(long employee,long machine,Instant start,Instant end) {}
     @Override public Result schedule(Input input) {
-        if (input == null || input.start() == null || input.end() == null || !input.start().isBefore(input.end())
-            || !input.start().toLocalDate().equals(input.end().toLocalDate()) || input.start().getNano() != 0
-            || input.end().getNano() != 0 || input.start().getYear() < 1 || input.end().getYear() > 9999
-            || input.jobs().size() > 200 || input.employees().size() > 200
-            || input.machines().size() > 200 || input.bookings().size() > 5000)
-            throw new IllegalArgumentException("Use a whole-second, same-day window and at most 200 jobs and resources.");
-        var jobs = input.jobs().stream().sorted(Comparator.comparing(Job::workOrder)).toList();
-        if (jobs.stream().anyMatch(j -> j.durationSeconds() < 1 || j.durationSeconds() > 86400)
-            || jobs.stream().map(Job::workOrder).distinct().count() != jobs.size())
+        if (input==null || input.start()==null || input.end()==null || input.zone()==null || input.holidays()==null
+            || !input.start().isBefore(input.end()) || input.start().getNano()!=0 || input.end().getNano()!=0
+            || input.start().getYear()<1 || input.end().getYear()>9999 || input.jobs().size()>200
+            || input.employees().size()>200 || input.machines().size()>200 || input.bookings().size()>5000)
+            throw new IllegalArgumentException("Use a valid whole-second window and at most 200 jobs and resources.");
+        var rules=new AvailabilityRules();
+        Instant from=rules.resolve(input.start(),input.zone()), until=rules.resolve(input.end(),input.zone());
+        if (!from.isBefore(until) || Duration.between(from,until).compareTo(Duration.ofDays(7))>0)
+            throw new IllegalArgumentException("Use a planning window of at most seven days.");
+        var jobs=input.jobs().stream().sorted(Comparator.comparing(Job::workOrder)).toList();
+        if (jobs.stream().anyMatch(j->j.durationSeconds()<1 || j.durationSeconds()>86400)
+            || jobs.stream().map(Job::workOrder).distinct().count()!=jobs.size())
             throw new IllegalArgumentException("Jobs need unique codes and durations of 1–86400 seconds.");
-        var employees = input.employees().stream().sorted(Comparator.comparingLong(Employee::id)).toList();
-        var machines = input.machines().stream().sorted(Comparator.comparingLong(Machine::id)).toList();
-        var bookings = new ArrayList<>(input.bookings());
-        var assigned = new ArrayList<Placement>();
-        var unscheduled = new ArrayList<Unscheduled>();
-        long operations = 0;
-        for (int jobIndex = 0; jobIndex < jobs.size(); jobIndex++) {
-            var job = jobs.get(jobIndex);
-            var eligibleEmployees = employees.stream().filter(e -> e.skill().equals(job.skill())).toList();
-            var eligibleMachines = machines.stream().filter(m -> m.skill().equals(job.skill())).toList();
-            if (eligibleEmployees.isEmpty()) { unscheduled.add(new Unscheduled(job.workOrder(), "No available employee with the required skill and department.")); continue; }
-            if (eligibleMachines.isEmpty()) { unscheduled.add(new Unscheduled(job.workOrder(), "No available compatible machine.")); continue; }
-            Placement best = null;
-            for (var employee : eligibleEmployees) for (var machine : eligibleMachines) {
-                if (++operations > MAX_OPERATIONS || Thread.currentThread().isInterrupted())
-                    return limited(jobs, jobIndex, assigned, unscheduled);
-                LocalDateTime candidate = input.start().isAfter(input.start().toLocalDate().atTime(employee.shiftStart()))
-                    ? input.start() : input.start().toLocalDate().atTime(employee.shiftStart());
-                LocalDateTime deadline = input.end().isBefore(input.end().toLocalDate().atTime(employee.shiftEnd()))
-                    ? input.end() : input.end().toLocalDate().atTime(employee.shiftEnd());
-                while (!candidate.isAfter(deadline) && Duration.between(candidate, deadline).getSeconds() >= job.durationSeconds()) {
-                    var end = candidate.plusSeconds(job.durationSeconds());
-                    LocalDateTime next = null;
-                    for (var b : bookings) {
-                        if (++operations > MAX_OPERATIONS || Thread.currentThread().isInterrupted())
-                            return limited(jobs, jobIndex, assigned, unscheduled);
-                        if ((b.employeeId() == employee.id() || b.machineId() == machine.id())
-                            && b.start().isBefore(end) && b.end().isAfter(candidate)
-                            && (next == null || b.end().isAfter(next))) next = b.end();
-                    }
-                    if (next == null) {
-                        var p = new Placement(job.workOrder(), employee.id(), machine.id(), candidate, end);
-                        if (best == null || p.start().isBefore(best.start())) best = p;
+        var employees=input.employees().stream().sorted(Comparator.comparingLong(Employee::id)).toList();
+        var machines=input.machines().stream().sorted(Comparator.comparingLong(Machine::id)).toList();
+        var reservations=new ArrayList<Reservation>();
+        for (var b:input.bookings()) reservations.add(new Reservation(b.employeeId(),b.machineId(),rules.resolve(b.start(),input.zone()),rules.resolve(b.end(),input.zone())));
+        var assigned=new ArrayList<Placement>(); var unscheduled=new ArrayList<Unscheduled>();
+        long operations=0;
+        for (int index=0;index<jobs.size();index++) {
+            var job=jobs.get(index);
+            var eligibleEmployees=employees.stream().filter(e->e.skill().equals(job.skill())).toList();
+            var eligibleMachines=machines.stream().filter(m->m.skill().equals(job.skill())).toList();
+            if (eligibleEmployees.isEmpty()) { unscheduled.add(new Unscheduled(job.workOrder(),"No available employee with the required skill and department.")); continue; }
+            if (eligibleMachines.isEmpty()) { unscheduled.add(new Unscheduled(job.workOrder(),"No available compatible machine.")); continue; }
+            Placement best=null; Instant bestInstant=null;
+            for (var employee:eligibleEmployees) for (var machine:eligibleMachines) {
+                var shift=new AvailabilityRules.Shift(employee.shiftStart(),employee.shiftEnd(),employee.breaks());
+                for (var window:rules.windows(shift,input.holidays(),input.zone(),from,until)) {
+                    Instant candidate=window.start();
+                    while (!candidate.plusSeconds(job.durationSeconds()).isAfter(window.end())) {
+                        if (++operations>MAX_OPERATIONS || Thread.currentThread().isInterrupted()) return limited(jobs,index,assigned,unscheduled);
+                        Instant end=candidate.plusSeconds(job.durationSeconds()), next=null;
+                        for (var b:reservations) {
+                            if (++operations>MAX_OPERATIONS || Thread.currentThread().isInterrupted()) return limited(jobs,index,assigned,unscheduled);
+                            if ((b.employee()==employee.id() || b.machine()==machine.id()) && rules.overlaps(candidate,end,b.start(),b.end())
+                                && (next==null || b.end().isAfter(next))) next=b.end();
+                        }
+                        if (next!=null) { candidate=next; continue; }
+                        LocalDateTime localStart=LocalDateTime.ofInstant(candidate,input.zone()), localEnd=LocalDateTime.ofInstant(end,input.zone());
+                        if (input.zone().getRules().getValidOffsets(localStart).size()!=1 || input.zone().getRules().getValidOffsets(localEnd).size()!=1) {
+                            LocalDateTime ambiguous=input.zone().getRules().getValidOffsets(localStart).size()!=1?localStart:localEnd;
+                            var transition=input.zone().getRules().getTransition(ambiguous);
+                            candidate=rules.resolve(transition.getDateTimeBefore(),input.zone());
+                            continue;
+                        }
+                        if (bestInstant==null || candidate.isBefore(bestInstant)) {
+                            best=new Placement(job.workOrder(),employee.id(),machine.id(),localStart,localEnd); bestInstant=candidate;
+                        }
                         break;
                     }
-                    candidate = next;
                 }
             }
-            if (best == null) unscheduled.add(new Unscheduled(job.workOrder(), "No slot fits the shift, planning window and existing employee/machine commitments."));
-            else { assigned.add(best); bookings.add(new Booking(best.employeeId(), best.machineId(), best.start(), best.end())); }
+            if (best==null) unscheduled.add(new Unscheduled(job.workOrder(),"No slot fits the shift, breaks, holidays and resource commitments."));
+            else { assigned.add(best); reservations.add(new Reservation(best.employeeId(),best.machineId(),bestInstant,bestInstant.plusSeconds(job.durationSeconds()))); }
         }
-        return new Result(java.util.List.copyOf(assigned), java.util.List.copyOf(unscheduled), false);
+        return new Result(List.copyOf(assigned),List.copyOf(unscheduled),false);
     }
-    private Result limited(java.util.List<Job> jobs, int current, java.util.List<Placement> assigned,
-                           java.util.List<Unscheduled> unscheduled) {
-        for (int i = current; i < jobs.size(); i++)
-            unscheduled.add(new Unscheduled(jobs.get(i).workOrder(), "Search stopped at its configured operation limit or was interrupted; feasibility is unknown."));
-        return new Result(java.util.List.copyOf(assigned), java.util.List.copyOf(unscheduled), true);
+    private Result limited(List<Job> jobs,int current,List<Placement> assigned,List<Unscheduled> unscheduled) {
+        for (int i=current;i<jobs.size();i++) unscheduled.add(new Unscheduled(jobs.get(i).workOrder(),"Search stopped at its configured operation limit or was interrupted; feasibility is unknown."));
+        return new Result(List.copyOf(assigned),List.copyOf(unscheduled),true);
     }
 }
