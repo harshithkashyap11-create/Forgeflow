@@ -1,0 +1,261 @@
+package com.forgeflow.assignments;
+
+import com.forgeflow.concurrency.PlanningLockRepository;
+import java.sql.PreparedStatement;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class AssignmentService {
+  private final JdbcTemplate jdbc;
+  private final PlanningLockRepository lock;
+
+  public AssignmentService(JdbcTemplate jdbc, PlanningLockRepository lock) {
+    this.jdbc = jdbc;
+    this.lock = lock;
+  }
+
+  public List<Assignment> list() {
+    return jdbc.query(
+        "SELECT a.id, a.work_order, a.employee_id, a.machine_id, a.scheduled_start, a.scheduled_end"
+            + " FROM assignments a JOIN employees e ON e.id = a.employee_id WHERE e.department ="
+            + " 'Cutting' ORDER BY a.scheduled_start, a.id",
+        (r, n) ->
+            new Assignment(
+                r.getLong(1),
+                r.getString(2),
+                r.getLong(3),
+                r.getLong(4),
+                r.getTimestamp(5).toLocalDateTime(),
+                r.getTimestamp(6).toLocalDateTime()));
+  }
+
+  public Map<String, Object> options() {
+    List<Map<String, Object>> employees =
+        jdbc.query(
+            "SELECT id, name, department, shift_start, shift_end FROM employees WHERE department ="
+                + " 'Cutting' ORDER BY id",
+            (r, n) ->
+                Map.of(
+                    "id",
+                    r.getLong(1),
+                    "name",
+                    r.getString(2),
+                    "department",
+                    r.getString(3),
+                    "shiftStart",
+                    r.getString(4),
+                    "shiftEnd",
+                    r.getString(5)));
+    List<Map<String, Object>> machines =
+        jdbc.query(
+            "SELECT id, name FROM machines WHERE active = 1 AND skill = 'CUTTING' ORDER BY id",
+            (r, n) -> Map.of("id", r.getLong(1), "name", r.getString(2)));
+    List<Map<String, Object>> orders =
+        jdbc.query(
+            "SELECT code, label FROM work_orders w WHERE material_ready = 1 AND required_skill ="
+                + " 'CUTTING' AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.work_order ="
+                + " w.code AND a.status IN ('ASSIGNED','IN_PROGRESS','PAUSED')) ORDER BY code",
+            (r, n) -> Map.of("code", r.getString(1), "label", r.getString(2)));
+    return Map.of(
+        "employees",
+        employees,
+        "machines",
+        machines,
+        "workOrders",
+        orders,
+        "demoDate",
+        "2027-01-12");
+  }
+
+  @Transactional
+  public void check(AssignmentRequest request) {
+    lock.lockFactory();
+    validate(request);
+  }
+
+  @Transactional
+  public Assignment create(AssignmentRequest request, String actor) {
+    lock.lockFactory();
+    validate(request);
+    KeyHolder keys = new GeneratedKeyHolder();
+    jdbc.update(
+        connection -> {
+          PreparedStatement p =
+              connection.prepareStatement(
+                  "INSERT INTO assignments (work_order, employee_id, machine_id, scheduled_start,"
+                      + " scheduled_end, status, created_by) VALUES (?, ?, ?, ?, ?, 'ASSIGNED', ?)",
+                  new String[] {"id"});
+          p.setString(1, request.workOrder());
+          p.setLong(2, request.employeeId());
+          p.setLong(3, request.machineId());
+          p.setTimestamp(4, Timestamp.valueOf(request.scheduledStart()));
+          p.setTimestamp(5, Timestamp.valueOf(request.scheduledEnd()));
+          p.setString(6, actor);
+          return p;
+        },
+        keys);
+    long id = Objects.requireNonNull(keys.getKey()).longValue();
+    jdbc.update(
+        "INSERT INTO assignment_audit (assignment_id, work_order, actor, action, recorded_at)"
+            + " VALUES (?, ?, ?, 'CREATED', CURRENT_TIMESTAMP)",
+        id,
+        request.workOrder(),
+        actor);
+    lock.incrementVersion();
+    return new Assignment(
+        id,
+        request.workOrder(),
+        request.employeeId(),
+        request.machineId(),
+        request.scheduledStart(),
+        request.scheduledEnd());
+  }
+
+  private void validate(AssignmentRequest r) {
+    if (r == null
+        || r.workOrder() == null
+        || r.workOrder().isBlank()
+        || r.employeeId() == null
+        || r.machineId() == null
+        || r.scheduledStart() == null
+        || r.scheduledEnd() == null
+        || !r.scheduledStart().isBefore(r.scheduledEnd()))
+      throw new IllegalArgumentException(
+          "Provide a work order, employee, machine and a valid time interval.");
+    if (!validTimestamp(r.scheduledStart()) || !validTimestamp(r.scheduledEnd())) {
+      throw new IllegalArgumentException(
+          "Assignment times must use whole seconds and years from 0001 through 9999.");
+    }
+    var employees =
+        jdbc.queryForList(
+            "SELECT skill, shift_start, shift_end FROM employees WHERE id = ? AND department ="
+                + " 'Cutting'",
+            r.employeeId());
+    var machines =
+        jdbc.queryForList("SELECT skill, active FROM machines WHERE id = ?", r.machineId());
+    var orders =
+        jdbc.queryForList(
+            "SELECT required_skill, material_ready FROM work_orders WHERE code = ?", r.workOrder());
+    if (employees.isEmpty() || machines.isEmpty() || orders.isEmpty())
+      throw new IllegalArgumentException("Unknown employee, machine or work order.");
+    var employee = employees.get(0);
+    var machine = machines.get(0);
+    var order = orders.get(0);
+    if (!Objects.equals(employee.get("SKILL"), order.get("REQUIRED_SKILL"))
+        || !Objects.equals(machine.get("SKILL"), order.get("REQUIRED_SKILL"))
+        || ((Number) machine.get("ACTIVE")).intValue() != 1
+        || ((Number) order.get("MATERIAL_READY")).intValue() != 1)
+      reject(
+          "Employee skill, machine availability or material readiness does not meet the work order"
+              + " requirements.");
+    LocalTime shiftStart = LocalTime.parse((String) employee.get("SHIFT_START"));
+    LocalTime shiftEnd = LocalTime.parse((String) employee.get("SHIFT_END"));
+    if (!r.scheduledStart().toLocalDate().equals(r.scheduledEnd().toLocalDate())
+        || r.scheduledStart().toLocalTime().isBefore(shiftStart)
+        || r.scheduledEnd().toLocalTime().isAfter(shiftEnd))
+      reject("Assignment must fit within the employee's shift.");
+    if (jdbc.queryForObject(
+            "SELECT COUNT(*) FROM assignments WHERE work_order = ? AND status IN"
+                + " ('ASSIGNED','IN_PROGRESS','PAUSED')",
+            Integer.class,
+            r.workOrder())
+        > 0) reject("This work order already has an active assignment.");
+    var conflicts = conflicts(r, r.scheduledStart(), r.scheduledEnd());
+    if (!conflicts.isEmpty()) {
+      Duration duration = Duration.between(r.scheduledStart(), r.scheduledEnd());
+      LocalDateTime candidate = r.scheduledStart();
+      while (true) {
+        var overlapping = conflicts(r, candidate, candidate.plus(duration));
+        if (overlapping.isEmpty()) break;
+        candidate =
+            overlapping.stream()
+                .map(Booking::scheduledEnd)
+                .max(LocalDateTime::compareTo)
+                .orElseThrow();
+      }
+      LocalDateTime end = candidate.plus(duration);
+      if (!candidate.toLocalDate().equals(r.scheduledStart().toLocalDate())
+          || !end.toLocalDate().equals(candidate.toLocalDate())
+          || end.toLocalTime().isAfter(shiftEnd)) {
+        candidate = null;
+        end = null;
+      }
+      List<Map<String, Object>> visibleConflicts =
+          conflicts.stream().map(Booking::visibleDetails).toList();
+      throw new AssignmentConflictException(
+          "Employee or machine is already assigned during this time.",
+          visibleConflicts,
+          candidate,
+          end);
+    }
+  }
+
+  private boolean validTimestamp(LocalDateTime time) {
+    return time.getYear() >= 1 && time.getYear() <= 9999 && time.getNano() == 0;
+  }
+
+  private record Booking(
+      long id,
+      String workOrder,
+      long employeeId,
+      long machineId,
+      LocalDateTime scheduledStart,
+      LocalDateTime scheduledEnd,
+      String department) {
+    Map<String, Object> visibleDetails() {
+      if (!"Cutting".equals(department)) {
+        return Map.of("resource", "machine", "message", "The selected machine is unavailable.");
+      }
+      return Map.of(
+          "id",
+          id,
+          "workOrder",
+          workOrder,
+          "employeeId",
+          employeeId,
+          "machineId",
+          machineId,
+          "scheduledStart",
+          scheduledStart,
+          "scheduledEnd",
+          scheduledEnd);
+    }
+  }
+
+  private List<Booking> conflicts(AssignmentRequest r, LocalDateTime start, LocalDateTime end) {
+    return jdbc.query(
+        "SELECT a.id, a.work_order, a.employee_id, a.machine_id, a.scheduled_start,"
+            + " a.scheduled_end, e.department FROM assignments a JOIN employees e ON e.id ="
+            + " a.employee_id WHERE a.status IN ('ASSIGNED','IN_PROGRESS','PAUSED') AND"
+            + " (a.employee_id = ? OR a.machine_id = ?) AND a.scheduled_start < ? AND"
+            + " a.scheduled_end > ? ORDER BY a.scheduled_start",
+        (row, n) ->
+            new Booking(
+                row.getLong(1),
+                row.getString(2),
+                row.getLong(3),
+                row.getLong(4),
+                row.getTimestamp(5).toLocalDateTime(),
+                row.getTimestamp(6).toLocalDateTime(),
+                row.getString(7)),
+        r.employeeId(),
+        r.machineId(),
+        Timestamp.valueOf(end),
+        Timestamp.valueOf(start));
+  }
+
+  private void reject(String message) {
+    throw new AssignmentConflictException(message, List.of(Map.of("message", message)), null, null);
+  }
+}

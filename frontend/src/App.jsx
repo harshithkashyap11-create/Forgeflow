@@ -1,0 +1,962 @@
+import React, { useEffect, useState } from "react";
+
+const API = "/api/v1";
+const formatDate = (value) =>
+  value
+    ? new Date(`${value}T12:00:00`).toLocaleDateString("en-GB", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      })
+    : "";
+function time(value) {
+  const clock = value?.slice(11, 19);
+  return clock?.length === 8 && clock.endsWith(":00")
+    ? clock.slice(0, 5)
+    : clock || "—";
+}
+const dateTime = (date, timeValue) =>
+  `${date}T${timeValue.length === 5 ? `${timeValue}:00` : timeValue}`;
+const mm = (value) => Number(value || 0).toLocaleString("en-GB");
+
+function Mark() {
+  return (
+    <div className="brand">
+      <span className="brand-mark" aria-hidden="true">
+        F<span>.</span>
+      </span>
+      <span>
+        <strong>FORGEFLOW</strong>
+        <small>FACTORY OPERATIONS</small>
+      </span>
+    </div>
+  );
+}
+
+function App() {
+  const [auth, setAuth] = useState(null);
+  const [loginError, setLoginError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState("assignments");
+  const canPlan = auth?.role === "MANAGER" || auth?.role === "SUPERVISOR";
+  async function signIn(username, password) {
+    setBusy(true);
+    setLoginError("");
+    try {
+      const encoded = btoa(
+        String.fromCharCode(
+          ...new TextEncoder().encode(`${username}:${password}`),
+        ),
+      );
+      const response = await fetch(`${API}/session`, {
+        headers: { Authorization: `Basic ${encoded}` },
+        credentials: "same-origin",
+      });
+      if (!response.ok)
+        throw new Error(
+          response.status === 401
+            ? "Incorrect username or password."
+            : "Could not start a session. Check that the server is running.",
+        );
+      const session = await response.json();
+      setPage("assignments");
+      setAuth({ ...session, authorization: `Basic ${encoded}` });
+    } catch (error) {
+      setLoginError(error.message || "Could not connect to the server.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function request(path, options = {}) {
+    const headers = {
+      Authorization: auth.authorization,
+      ...(options.body
+        ? { "Content-Type": "application/json", "X-CSRF-TOKEN": auth.csrfToken }
+        : {}),
+      ...options.headers,
+    };
+    const response = await fetch(`${API}${path}`, {
+      ...options,
+      headers,
+      credentials: "same-origin",
+    });
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      data = {};
+    }
+    if (!response.ok) {
+      const error = new Error(
+        data.message ||
+          (response.status === 401
+            ? "Your session is no longer authenticated. Sign in again."
+            : response.status === 403
+              ? "You do not have permission for this action."
+              : "The request could not be completed."),
+      );
+      error.data = data;
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+  if (!auth) return <Login signIn={signIn} error={loginError} busy={busy} />;
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <Mark />
+        {canPlan && <div className="sidebar-label">WORKSPACE</div>}
+        {canPlan && (
+          <nav aria-label="Main navigation">
+            <button
+              className={
+                page === "assignments" ? "nav-item active" : "nav-item"
+              }
+              aria-current={page === "assignments" ? "page" : undefined}
+              onClick={() => setPage("assignments")}
+            >
+              <span className="nav-icon">▦</span>
+              <span>Assignments</span>
+              <span className="nav-arrow">↗</span>
+            </button>
+            <button
+              className={page === "cutting" ? "nav-item active" : "nav-item"}
+              aria-current={page === "cutting" ? "page" : undefined}
+              onClick={() => setPage("cutting")}
+            >
+              <span className="nav-icon">⌁</span>
+              <span>Cutting planner</span>
+              <span className="nav-arrow">↗</span>
+            </button>
+          </nav>
+        )}
+        <div className="sidebar-bottom">
+          <div className="factory-status">
+            <span className="status-dot" /> SINGLE FACTORY
+            <br />
+            <strong>Production workspace</strong>
+          </div>
+          <div className="sidebar-user">
+            <span className="avatar">
+              {auth.username?.slice(0, 1).toUpperCase()}
+            </span>
+            <span>
+              <strong>{auth.username}</strong>
+              <small>{auth.role}</small>
+            </span>
+            <button onClick={() => setAuth(null)}>Sign out</button>
+          </div>
+        </div>
+      </aside>
+      <main className="main">
+        <header className="topbar">
+          <span>
+            FORGEFLOW <span className="slash">/</span>{" "}
+            {!canPlan
+              ? "ACCOUNT"
+              : page === "assignments"
+                ? "ASSIGNMENTS"
+                : "CUTTING PLANNER"}
+          </span>
+          <span className="top-right">
+            <span className="status-dot" /> PRODUCTION PLANNING
+          </span>
+        </header>
+        {!canPlan ? (
+          <div className="content">
+            <h1>Planning access</h1>
+            <p>
+              Assignments and cutting plans are available to managers and
+              supervisors.
+            </p>
+          </div>
+        ) : page === "assignments" ? (
+          <Assignments request={request} />
+        ) : (
+          <Cutting request={request} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+function Login({ signIn, error, busy }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  return (
+    <div className="login-page">
+      <div className="login-top">
+        <Mark />
+      </div>
+      <div className="login-grid">
+        <div className="login-intro">
+          <div className="eyebrow light">
+            ONE FACTORY. ONE CONNECTED WORKSPACE.
+          </div>
+          <h1>
+            Production
+            <br />
+            <em>planning.</em>
+          </h1>
+        </div>
+        <form
+          className="login-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            signIn(username, password);
+          }}
+        >
+          <div className="eyebrow">WELCOME TO FORGEFLOW</div>
+          <h2>Sign in to your workspace.</h2>
+          <p>Use your factory account to continue.</p>
+          <label htmlFor="username">Username</label>
+          <input
+            className="form-control"
+            id="username"
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            required
+          />
+          <label htmlFor="password">Password</label>
+          <input
+            className="form-control"
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+          {error && (
+            <div className="notice error" role="alert">
+              {error}
+            </div>
+          )}
+          <button className="btn primary-btn w-100" disabled={busy}>
+            {busy ? "Signing in…" : "Sign in"} <span>→</span>
+          </button>
+          <button
+            type="button"
+            className="demo-button"
+            disabled={busy}
+            onClick={() => signIn("manager", "forgeflow-demo")}
+          >
+            Open demo as manager <span>↗</span>
+          </button>
+          <small>Demo credentials are provided for this prototype.</small>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function Assignments({ request }) {
+  const [options, setOptions] = useState(null);
+  const [assignments, setAssignments] = useState([]);
+  const [date, setDate] = useState("2027-01-12");
+  const [form, setForm] = useState({
+    workOrder: "CUT-1048",
+    employeeId: "",
+    machineId: "",
+    start: "11:00",
+    end: "13:00",
+  });
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const [opts, rows] = await Promise.all([
+          request("/assignments/options"),
+          request("/assignments"),
+        ]);
+        if (!mounted) return;
+        setOptions(opts);
+        setAssignments(rows);
+        setDate(opts.demoDate || "2027-01-12");
+        setForm((f) => ({
+          ...f,
+          employeeId: String(
+            opts.employees.find((e) => e.name.toLowerCase().includes("ravi"))
+              ?.id ||
+              opts.employees[0]?.id ||
+              "",
+          ),
+          machineId: String(opts.machines[0]?.id || ""),
+          workOrder:
+            opts.workOrders.find((o) => o.code === "CUT-1048")?.code ||
+            opts.workOrders[0]?.code ||
+            "",
+        }));
+      } catch (error) {
+        if (mounted) setResult({ kind: "error", message: error.message });
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+  const employee = options?.employees.find(
+    (e) => String(e.id) === String(form.employeeId),
+  );
+  const dayRows = assignments
+    .filter(
+      (a) =>
+        String(a.employeeId) === String(form.employeeId) &&
+        a.scheduledStart?.slice(0, 10) === date,
+    )
+    .sort((a, b) => a.scheduledStart.localeCompare(b.scheduledStart));
+  const update = (key, value) => {
+    setForm({ ...form, [key]: value });
+    setResult(null);
+  };
+  async function submit(check) {
+    setPending(true);
+    setResult(null);
+    try {
+      const payload = {
+        workOrder: form.workOrder,
+        employeeId: Number(form.employeeId),
+        machineId: Number(form.machineId),
+        scheduledStart: dateTime(date, form.start),
+        scheduledEnd: dateTime(date, form.end),
+      };
+      const data = await request(
+        check ? "/assignments/check-conflicts" : "/assignments",
+        { method: "POST", body: JSON.stringify(payload) },
+      );
+      setResult({
+        kind: "success",
+        message: check
+          ? "This time is currently available."
+          : "Assignment confirmed.",
+        data,
+        check,
+      });
+      if (!check) {
+        const workOrders = options.workOrders.filter(
+          ({ code }) => code !== data.workOrder,
+        );
+        setOptions({ ...options, workOrders });
+        setForm((current) => ({
+          ...current,
+          workOrder: workOrders[0]?.code || "",
+        }));
+        setAssignments((current) => [...current, data]);
+      }
+    } catch (error) {
+      setResult({ kind: "error", message: error.message, data: error.data });
+    } finally {
+      setPending(false);
+    }
+  }
+  const suggested = result?.data?.suggestedStart;
+  return (
+    <div className="content">
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">PRODUCTION / RESOURCE PLANNING</div>
+          <h1>
+            Assignments<span className="heading-period">.</span>
+          </h1>
+          <p>Schedule employees and machines in local factory time.</p>
+        </div>
+      </div>
+      <div className="section-line">
+        <span>DAILY SCHEDULE</span>
+        <span>EMPLOYEE AVAILABILITY &nbsp; / &nbsp; LOCAL FACTORY TIME</span>
+      </div>
+      <div className="assignment-layout">
+        <section className="schedule-panel" aria-labelledby="schedule-heading">
+          <div className="panel-heading">
+            <div>
+              <div className="eyebrow">SCHEDULE / DAY VIEW</div>
+              <h2 id="schedule-heading">The production day</h2>
+              <p>{formatDate(date)}</p>
+            </div>
+            <div className="date-field">
+              <label htmlFor="schedule-date">SELECT DATE</label>
+              <input
+                id="schedule-date"
+                form="assignment-form"
+                disabled={pending}
+                type="date"
+                required
+                className="form-control"
+                value={date}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  setResult(null);
+                }}
+              />
+            </div>
+          </div>
+          <div className="employee-strip">
+            <div>
+              <span className="employee-avatar">
+                {employee?.name?.slice(0, 1) || "—"}
+              </span>
+              <span>
+                <strong>{employee?.name || "Select an employee"}</strong>
+                <small>{employee?.department || "Production"} department</small>
+              </span>
+            </div>
+            <div className="shift">
+              <span>SHIFT</span>
+              <strong>
+                {employee
+                  ? `${employee.shiftStart?.slice(0, 5)} – ${employee.shiftEnd?.slice(0, 5)}`
+                  : "—"}
+              </strong>
+            </div>
+          </div>
+          <div className="timeline-head">
+            <span>TIME</span>
+            <span>CONFIRMED WORK</span>
+            <span>STATUS</span>
+          </div>
+          {loading ? (
+            <p className="empty-state">Loading schedule…</p>
+          ) : dayRows.length ? (
+            <div className="schedule-list">
+              {dayRows.map((a) => (
+                <div className="schedule-row" key={a.id}>
+                  <div className="schedule-time">
+                    <strong>{time(a.scheduledStart)}</strong>
+                    <span>{time(a.scheduledEnd)}</span>
+                  </div>
+                  <div className="job-block">
+                    <span className="job-line" />
+                    <div>
+                      <strong>{a.workOrder}</strong>
+                      <small>Assigned production work</small>
+                    </div>
+                  </div>
+                  <span className="confirmed">
+                    <span /> CONFIRMED
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-state">
+              <strong>No assignments for this day.</strong>
+              <br />
+              Confirmed work will appear here.
+            </div>
+          )}
+          <div className="schedule-foot">
+            <span>
+              <b>{String(dayRows.length).padStart(2, "0")}</b> CONFIRMED{" "}
+              {dayRows.length === 1 ? "ASSIGNMENT" : "ASSIGNMENTS"}
+            </span>
+          </div>
+          <div className="info-note">
+            <span>i</span>
+            <p>
+              Availability can change. Every assignment is checked again when
+              confirmed.
+            </p>
+          </div>
+        </section>
+        <section className="form-panel" aria-labelledby="new-assignment">
+          <div className="panel-heading compact">
+            <div>
+              <div className="eyebrow">CREATE / ASSIGNMENT</div>
+              <h2 id="new-assignment">Plan a job</h2>
+              <p>Assign work to an employee and machine.</p>
+            </div>
+          </div>
+          <form
+            id="assignment-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit(e.nativeEvent.submitter?.value === "check");
+            }}
+          >
+            <div className="field">
+              <label htmlFor="work-order">Work order</label>
+              <select
+                id="work-order"
+                className="form-select"
+                disabled={pending || !form.workOrder}
+                value={form.workOrder}
+                onChange={(e) => update("workOrder", e.target.value)}
+                required
+              >
+                {!form.workOrder && (
+                  <option value="">No unassigned work orders</option>
+                )}
+                {options?.workOrders.map((o) => (
+                  <option key={o.code} value={o.code}>
+                    {o.label || o.code}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="employee">Employee</label>
+              <select
+                id="employee"
+                disabled={pending}
+                className="form-select"
+                value={form.employeeId}
+                onChange={(e) => update("employeeId", e.target.value)}
+                required
+              >
+                {options?.employees.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name} · {e.department}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="machine">Machine</label>
+              <select
+                id="machine"
+                disabled={pending}
+                className="form-select"
+                value={form.machineId}
+                onChange={(e) => update("machineId", e.target.value)}
+                required
+              >
+                {options?.machines.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="row g-3">
+              <div className="col-6 field">
+                <label htmlFor="start">Start time</label>
+                <input
+                  id="start"
+                  disabled={pending}
+                  className="form-control"
+                  type="time"
+                  step="1"
+                  value={form.start}
+                  onChange={(e) => update("start", e.target.value)}
+                  required
+                />
+              </div>
+              <div className="col-6 field">
+                <label htmlFor="end">End time</label>
+                <input
+                  id="end"
+                  disabled={pending}
+                  className="form-control"
+                  type="time"
+                  step="1"
+                  value={form.end}
+                  onChange={(e) => update("end", e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+            {result && (
+              <div className={`notice ${result.kind}`} role="status">
+                <strong>
+                  {result.kind === "error"
+                    ? "Assignment not available"
+                    : result.check
+                      ? "Availability checked"
+                      : "All set"}
+                </strong>
+                <p>{result.message}</p>
+                {result.data?.conflicts?.length > 0 && (
+                  <ul>
+                    {result.data.conflicts.map((c, i) => (
+                      <li key={i}>
+                        {typeof c === "string"
+                          ? c
+                          : `${c.workOrder || c.message || "Existing assignment"} ${c.scheduledStart ? `· ${time(c.scheduledStart)}–${time(c.scheduledEnd)}` : ""}`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {suggested && (
+                  <button
+                    className="suggestion"
+                    type="button"
+                    onClick={() => {
+                      setDate(suggested.slice(0, 10));
+                      setForm({
+                        ...form,
+                        start: time(suggested),
+                        end: time(result.data.suggestedEnd),
+                      });
+                      setResult(null);
+                    }}
+                  >
+                    Use suggested time: {time(suggested)}–
+                    {time(result.data.suggestedEnd)} →
+                  </button>
+                )}
+                {result.check && (
+                  <small>Availability is rechecked when you confirm.</small>
+                )}
+              </div>
+            )}
+            <button
+              className="btn primary-btn w-100"
+              type="submit"
+              disabled={pending || loading || !form.workOrder}
+            >
+              {pending ? "Working…" : "Confirm assignment"} <span>→</span>
+            </button>
+            <button
+              className="btn secondary-btn w-100"
+              type="submit"
+              disabled={pending || loading || !form.workOrder}
+              value="check"
+            >
+              Check availability <span>↗</span>
+            </button>
+          </form>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function Cutting({ request }) {
+  const [stock, setStock] = useState("6000");
+  const [kerf, setKerf] = useState("3");
+  const [rows, setRows] = useState([
+    { id: 1, orderReference: "ORD-1041", lengthMm: "3400", quantity: "3" },
+    { id: 2, orderReference: "ORD-1042", lengthMm: "2500", quantity: "3" },
+  ]);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  function change(id, key, value) {
+    setRows(rows.map((r) => (r.id === id ? { ...r, [key]: value } : r)));
+    setResult(null);
+  }
+  async function generate(e) {
+    e.preventDefault();
+    setPending(true);
+    setError("");
+    setResult(null);
+    try {
+      const data = await request("/cutting-plans/generate", {
+        method: "POST",
+        body: JSON.stringify({
+          stockLengthMm: Number(stock),
+          kerfMm: Number(kerf),
+          demands: rows.map(({ orderReference, lengthMm, quantity }) => ({
+            orderReference,
+            lengthMm: Number(lengthMm),
+            quantity: Number(quantity),
+          })),
+        }),
+      });
+      setResult(data);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="content">
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">PRODUCTION / MATERIAL PLANNING</div>
+          <h1>
+            Cutting planner<span className="heading-period">.</span>
+          </h1>
+          <p>Combine demand for one material profile.</p>
+        </div>
+      </div>
+      <div className="section-line">
+        <span>CUTTING PLAN</span>
+        <span>ONE COMPATIBLE MATERIAL PROFILE PER PLAN</span>
+      </div>
+      <div className="cutting-layout">
+        <section className="cut-input" aria-labelledby="cut-input-heading">
+          <div className="panel-heading compact">
+            <div>
+              <div className="eyebrow">INPUT / MATERIAL DEMAND</div>
+              <h2 id="cut-input-heading">Build a cutting plan</h2>
+              <p>Combine demand for the same material profile.</p>
+            </div>
+          </div>
+          <form onSubmit={generate}>
+            <div className="row g-3 parameters">
+              <div className="col-6 field">
+                <label htmlFor="stock">
+                  Stock length <span>mm</span>
+                </label>
+                <input
+                  className="form-control"
+                  id="stock"
+                  disabled={pending}
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={stock}
+                  onChange={(e) => {
+                    setStock(e.target.value);
+                    setResult(null);
+                  }}
+                  required
+                />
+              </div>
+              <div className="col-6 field">
+                <label htmlFor="kerf">
+                  Saw kerf <span>mm / cut</span>
+                </label>
+                <input
+                  className="form-control"
+                  id="kerf"
+                  disabled={pending}
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={kerf}
+                  onChange={(e) => {
+                    setKerf(e.target.value);
+                    setResult(null);
+                  }}
+                  required
+                />
+              </div>
+            </div>
+            <div className="demand-heading">
+              <div>
+                <span className="eyebrow">ORDER DEMAND</span>
+                <p>Enter required finished lengths.</p>
+              </div>
+              <button
+                type="button"
+                disabled={pending || rows.length >= 200}
+                onClick={() => {
+                  setRows([
+                    ...rows,
+                    {
+                      id: crypto.randomUUID(),
+                      orderReference: "",
+                      lengthMm: "",
+                      quantity: "1",
+                    },
+                  ]);
+                  setResult(null);
+                }}
+              >
+                + Add row
+              </button>
+            </div>
+            <div className="demand-list">
+              {rows.map((r, index) => (
+                <div className="demand-row" key={r.id}>
+                  <div className="row-number">
+                    {String(index + 1).padStart(2, "0")}
+                  </div>
+                  <div className="demand-fields">
+                    <div className="field">
+                      <label htmlFor={`order-${r.id}`}>Order reference</label>
+                      <input
+                        id={`order-${r.id}`}
+                        disabled={pending}
+                        className="form-control"
+                        value={r.orderReference}
+                        onChange={(e) =>
+                          change(r.id, "orderReference", e.target.value)
+                        }
+                        required
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`length-${r.id}`}>
+                        Length <span>mm</span>
+                      </label>
+                      <input
+                        id={`length-${r.id}`}
+                        disabled={pending}
+                        className="form-control"
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={r.lengthMm}
+                        onChange={(e) =>
+                          change(r.id, "lengthMm", e.target.value)
+                        }
+                        required
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`qty-${r.id}`}>Qty</label>
+                      <input
+                        id={`qty-${r.id}`}
+                        disabled={pending}
+                        className="form-control"
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={r.quantity}
+                        onChange={(e) =>
+                          change(r.id, "quantity", e.target.value)
+                        }
+                        required
+                      />
+                    </div>
+                  </div>
+                  <button
+                    className="remove-row"
+                    type="button"
+                    aria-label={`Remove demand row ${index + 1}`}
+                    disabled={pending || rows.length === 1}
+                    onClick={() => {
+                      setRows(rows.filter((x) => x.id !== r.id));
+                      setResult(null);
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+            {error && (
+              <div className="notice error" role="alert">
+                {error}
+              </div>
+            )}
+            <button className="btn primary-btn w-100" disabled={pending}>
+              {pending ? "Generating…" : "Generate cutting plan"} <span>→</span>
+            </button>
+          </form>
+        </section>
+        <section className="cut-output" aria-labelledby="output-heading">
+          <div className="panel-heading compact">
+            <div>
+              <div className="eyebrow">OUTPUT / CUTTING PATTERN</div>
+              <h2 id="output-heading">Plan results</h2>
+              <p>
+                {result
+                  ? "A feasible plan for the demand entered."
+                  : "Your generated plan will appear here."}
+              </p>
+            </div>
+            <span className="output-tag">
+              {result ? "PLAN GENERATED" : "AWAITING INPUT"}
+            </span>
+          </div>
+          {result ? (
+            <>
+              <div className="metrics">
+                <div>
+                  <span>STOCK BARS</span>
+                  <strong>{result.barsUsed}</strong>
+                  <small>lengths used</small>
+                </div>
+                <div>
+                  <span>UTILISATION</span>
+                  <strong>
+                    {Number(result.utilizationPercent).toFixed(1)}
+                    <i>%</i>
+                  </strong>
+                  <small>of stock length</small>
+                </div>
+                <div>
+                  <span>UNUSED</span>
+                  <strong>{mm(result.unusedLengthMm)}</strong>
+                  <small>mm remaining</small>
+                </div>
+              </div>
+              <div className="bars-title">
+                <span>BAR-BY-BAR BREAKDOWN</span>
+                <span>
+                  {result.pieceCount} PIECES / {mm(result.kerfLossMm)} MM KERF
+                  LOSS
+                </span>
+              </div>
+              <div className="bars-list">
+                {result.bars.map((bar, index) => (
+                  <div className="bar-row" key={index}>
+                    <div className="bar-label">
+                      <strong>BAR {String(index + 1).padStart(2, "0")}</strong>
+                      <span>
+                        {mm(bar.usedLengthMm)} mm used <b> / </b>{" "}
+                        {mm(bar.remainingLengthMm)} mm unused
+                      </span>
+                    </div>
+                    <div
+                      className="bar-visual"
+                      aria-label={`Bar ${index + 1}: ${bar.pieces.map((p) => `${p.orderReference}, ${p.lengthMm} millimetres`).join("; ")}; ${bar.remainingLengthMm} millimetres unused`}
+                    >
+                      {bar.pieces.map((piece, i) => (
+                        <div
+                          key={i}
+                          className={`piece piece-${i % 3}`}
+                          style={{
+                            width: `${(piece.lengthMm / result.stockLengthMm) * 100}%`,
+                          }}
+                          title={`${piece.orderReference}: ${piece.lengthMm} mm`}
+                        >
+                          <span>{mm(piece.lengthMm)}</span>
+                        </div>
+                      ))}
+                      <div
+                        className="kerf-segment"
+                        style={{
+                          width: `${((bar.usedLengthMm - bar.pieces.reduce((sum, p) => sum + p.lengthMm, 0)) / result.stockLengthMm) * 100}%`,
+                        }}
+                        title="Kerf loss"
+                      />
+                      <div className="waste" style={{ flex: 1 }} />
+                    </div>
+                    <div className="piece-legend">
+                      {bar.pieces.map((p, i) => (
+                        <span key={i}>
+                          <i className={`swatch swatch-${i % 3}`} />
+                          {p.orderReference} · {mm(p.lengthMm)} mm
+                        </span>
+                      ))}
+                      <span>
+                        <i className="swatch kerf-swatch" />
+                        Kerf
+                      </span>
+                      <span>
+                        <i className="swatch waste-swatch" />
+                        Unused
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="result-note">
+                Lengths are in millimetres. Kerf loss is included in used
+                length.
+              </p>
+            </>
+          ) : (
+            <div className="output-empty">
+              <div className="empty-graphic">
+                <span />
+                <span />
+                <span />
+              </div>
+              <strong>No plan generated.</strong>
+              <p>
+                Add the required lengths and generate a plan to see how each
+                stock bar is used.
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+export default App;
