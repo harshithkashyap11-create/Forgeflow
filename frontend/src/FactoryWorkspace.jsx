@@ -18,8 +18,8 @@ function Panel({ title, children }) {
 const rowTitle = (order) => `#${order.id} · ${order.customer}`;
 const itemTitle = (plan) => `Plan #${plan.plan.id}`;
 const status = (value) => value.toLowerCase().replaceAll("_", " ");
-const amount = (value) => value == null ? "Pending" : new Intl.NumberFormat("en-IN", {
-  style: "currency", currency: "INR",
+const formatAmount = (value, currency) => value == null ? "Pending" : new Intl.NumberFormat("en-IN", {
+  style: "currency", currency,
 }).format(value);
 const whole = (value) => Number(value);
 const asMoney = (value) => value.trim();
@@ -39,7 +39,7 @@ function Form({ children, label, busy, onSave }) {
   </form>;
 }
 
-function ReceiptPanel({ username, request, run, pending, load }) {
+function ReceiptPanel({ username, request, run, pending, load, currency }) {
   const storageKey = `forgeflow.pendingReceipt.${username}`;
   const readReceipt = () => JSON.parse(localStorage.getItem(storageKey));
   const [receipt, setReceipt] = useState(null);
@@ -111,7 +111,7 @@ function ReceiptPanel({ username, request, run, pending, load }) {
       <Field label="Supplier lot reference" name="origin" maxLength="100" />
       <Field label="Unit length (mm)" name="lengthMm" type="number" min="1" max="1000000" value="6000" />
       <Field label="Stock units" name="units" type="number" min="1" max="200" value="2" />
-      <Field label="Cost per unit (INR)" name="unitCost" type="number" min="0" step="0.01" value="600" />
+      <Field label={`Cost per unit (${currency})`} name="unitCost" type="number" min="0" step="0.01" value="600" />
     </Form>}
   </Panel>;
 }
@@ -177,7 +177,7 @@ export default function FactoryWorkspace({ auth, request }) {
   const shipping = auth.factoryManager || (auth.department === "Dispatch" && auth.role !== "EXECUTIVE");
   const canPlan = auth.canPlan;
   const tabs = [
-    [sales || canPlan || management || shipping, "Orders"],
+    [sales || canPlan || management || shipping || auth.canViewFinance || auth.canInspect, "Orders"],
     [receiving || canPlan || management, "Stock"],
     [canPlan || management, "Plans"],
     [true, "Production"],
@@ -186,6 +186,8 @@ export default function FactoryWorkspace({ auth, request }) {
   ].filter(([visible]) => visible).map(([, name]) => name);
   const [tab, setTab] = useState(tabs[0]);
   const [data, setData] = useState(null);
+  const currency = data?.operatingContext?.currency ?? "INR";
+  const amount = (value) => formatAmount(value, currency);
   const [options, setOptions] = useState({ employees: [], machines: [] });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -267,6 +269,7 @@ export default function FactoryWorkspace({ auth, request }) {
 
   return <div className="content factory-workspace">
     <div className="page-heading"><h1>Factory journey</h1><p>{auth.department} · Factory time {data?.zone || "loading…"}</p></div>
+    {data?.operatingContext?.status === "ON_HOLD" && <p className="notice" role="status">The factory is on hold for new work.</p>}
     <nav className="factory-tabs" aria-label="Factory journey">
       {tabs.map((name) => <button type="button" key={name} aria-current={name === tab ? "page" : undefined}
         className={`btn ${name === tab ? "primary-btn" : "secondary-btn"}`}
@@ -299,12 +302,12 @@ export default function FactoryWorkspace({ auth, request }) {
         {order.sellingPrice != null && <p>Quote {amount(order.sellingPrice)} · Estimated cost {amount(order.quotedCost)}</p>}
         {sales && ["ENQUIRY", "QUOTED"].includes(order.status) && <Form label="Save quotation" busy={pending}
           onSave={(v) => post(id(order) + "/quote", { sellingPrice: asMoney(v.sellingPrice), estimatedCost: asMoney(v.estimatedCost) }, "Quotation saved.")}>
-          <Field label="Selling price (INR)" name="sellingPrice" type="number" step="0.01" min="0" value={order.sellingPrice ?? "2500"} />
-          <Field label="Estimated cost (INR)" name="estimatedCost" type="number" step="0.01" min="0" value={order.quotedCost ?? "1200"} />
+          <Field label={`Selling price (${currency})`} name="sellingPrice" type="number" step="0.01" min="0" value={order.sellingPrice ?? "2500"} />
+          <Field label={`Estimated cost (${currency})`} name="estimatedCost" type="number" step="0.01" min="0" value={order.quotedCost ?? "1200"} />
         </Form>}
-        {management && order.status === "QUOTED" && <Action busy={pending}
+        {auth.canApproveQuote && order.status === "QUOTED" && <Action busy={pending}
           onClick={() => post(id(order) + "/approve", {}, "Order approved.")}>Approve quotation</Action>}
-        {canPlan && order.status === "PRODUCED" && <Form label="Record inspection" busy={pending}
+        {auth.canInspect && order.status === "PRODUCED" && <Form label="Record inspection" busy={pending}
           onSave={(v) => post(id(order) + "/inspect", { ...v, acceptedQuantity: whole(v.acceptedQuantity) }, "Inspection recorded.")}>
           <Field label="Accepted pieces" name="acceptedQuantity" type="number" min="0" max={order.quantity} value={order.quantity} />
           <Field label="Inspection notes" name="notes" maxLength="250" />
@@ -314,27 +317,27 @@ export default function FactoryWorkspace({ auth, request }) {
           <Field label="Dispatch reference" name="reference" maxLength="100" />
         </Form>}
         {order.status === "REJECTED" && <p>Dispatch is blocked because the full quantity did not pass inspection.</p>}
-        {auth.factoryManager && order.sellingPrice != null && <Form label="Record payment or expense" busy={pending}
+        {auth.canRecordFinance && order.sellingPrice != null && <Form label="Record payment or expense" busy={pending}
           onSave={(v) => post(id(order) + "/financial-records", { ...v, amount: asMoney(v.amount) }, "Financial record saved.")}>
           <Field label="Record type" name="kind" options={[["PAYMENT", "Customer payment"], ["EXPENSE", "Order expense"]]} />
-          <Field label="Amount (INR)" name="amount" type="number" min="0.01" step="0.01" />
+          <Field label={`Amount (${currency})`} name="amount" type="number" min="0.01" step="0.01" />
           <Field label="Transaction date" name="date" type="date" />
           <Field label="Unique reference" name="reference" maxLength="100" />
         </Form>}
-        {management && <Action busy={pending} onClick={() => run(async () => {
+        {auth.canViewFinance && <Action busy={pending} onClick={() => run(async () => {
           const records = await request("/factory" + id(order) + "/financial-records");
           setFinancialHistory((previous) => ({ ...previous, [order.id]: records }));
         })}>Show financial history</Action>}
         {financialHistory[order.id] && <ul className="factory-list">{financialHistory[order.id].map((entry) => <li key={entry.ID}>
           #{entry.ID} · {entry.KIND} · {amount(entry.AMOUNT)} · {String(entry.RECORD_DATE).slice(0, 10)}
           {entry.REFERENCE ? ` · ${entry.REFERENCE}` : ` · Reverses #${entry.REVERSED_ID} · ${entry.REASON}`} · {entry.ACTOR}
-          {auth.factoryManager && entry.AMOUNT > 0 && !financialHistory[order.id].some((r) => r.REVERSED_ID === entry.ID) &&
+          {auth.canReverseFinance && entry.AMOUNT > 0 && !financialHistory[order.id].some((r) => r.REVERSED_ID === entry.ID) &&
             <Form label="Reverse record" busy={pending} onSave={async (v) => {
               const result = await post(id(order) + `/financial-records/${entry.ID}/reverse`, v, "Reversal recorded.");
               if (result) setFinancialHistory((previous) => ({ ...previous, [order.id]: null }));
             }}><Field label="Reason for reversal" name="reason" maxLength="250" /></Form>}
         </li>)}</ul>}
-        {management && <Action busy={pending} onClick={() => run(async () => {
+        {auth.canViewFinance && <Action busy={pending} onClick={() => run(async () => {
           const cost = await request("/factory" + id(order) + "/cost");
           setCosts((previous) => ({ ...previous, [order.id]: cost }));
         })}>Show cost summary</Action>}
@@ -343,7 +346,7 @@ export default function FactoryWorkspace({ auth, request }) {
     </>}
 
     {data && tab === "Stock" && <>
-      {receiving && <ReceiptPanel username={auth.username} request={request} run={run} pending={pending} load={load} />}
+      {receiving && <ReceiptPanel username={auth.username} request={request} run={run} pending={pending} load={load} currency={currency} />}
       <Panel title="Traceable stock">
         {data.stock.length ? <ul className="factory-list">{data.stock.map((unit) => <li key={unit.id}>
           #{unit.id} · {unit.material} · {unit.lengthMm} mm · {status(unit.status)} · Lot {unit.origin}
@@ -372,7 +375,7 @@ export default function FactoryWorkspace({ auth, request }) {
         <details open={proposal === plan.plan.id || undefined}>
           <summary>{plan.bars.length} stock units · Orders {plan.orders.join(", ")}</summary>
           <ul className="factory-list">{plan.bars.map((bar) => <li key={bar.stockId}>
-            Stock #{bar.stockId} · {bar.stockLength} mm · {bar.remaining} mm remaining · {Object.entries(bar.cuts)
+            Stock #{bar.stockId} · {bar.stockLength} mm · {bar.remaining} mm {bar.remaining >= plan.remnantMinimumMm ? "reusable tail" : bar.remaining > 0 ? "scrap" : "remaining"} · {Object.entries(bar.cuts)
               .map(([order, quantity]) => `${quantity} pieces for #${order}`).join(", ")}
           </li>)}</ul>
         </details>
@@ -409,7 +412,7 @@ export default function FactoryWorkspace({ auth, request }) {
         }}>
           <Field label="Window start (factory time)" name="start" type="datetime-local" value="2027-01-12T09:00" />
           <Field label="Window end (factory time)" name="end" type="datetime-local" value="2027-01-12T18:00" />
-          <Field label="Estimated minutes per job" name="durationMinutes" type="number" min="1" max="1440" value="60" />
+          <Field label="Estimated minutes per job" name="durationMinutes" type="number" min="1" max="1440" value={data.operatingContext.defaultOperationMinutes} />
         </Form>
         {scheduleDraft && <div aria-live="polite">
           <p>Snapshot version {scheduleDraft.version}. Review assignments before publishing.</p>
@@ -499,7 +502,7 @@ export default function FactoryWorkspace({ auth, request }) {
       {scenario?.infeasibleReason && <p role="status">Hypothetical plan could not be packed. {scenario.infeasibleReason}</p>}
       {scenario?.proposed && <p role="status">Hypothetical plan uses {scenario.proposed.bars.length} units
         {" "}({scenario.barsDifference >= 0 ? "+" : ""}{scenario.barsDifference} vs current)
-        and leaves {scenario.proposed.remainingMm} mm of reusable stock ({scenario.remnantDifferenceMm} mm difference).</p>}
+        and leaves {scenario.proposed.remainingMm} mm of stock tails ({scenario.remnantDifferenceMm} mm difference).</p>}
     </Panel>}
 
     {data && tab === "History" && <Panel title="Audit and material movements">
@@ -521,6 +524,7 @@ export default function FactoryWorkspace({ auth, request }) {
 }
 
 function CostSummary({ cost }) {
+  const amount = (value) => formatAmount(value, cost.currency);
   const mm = (value) => value == null ? "Pending" : `${value} mm`;
   return <div className="factory-cost" role="status">
     <dl>
@@ -529,7 +533,8 @@ function CostSummary({ cost }) {
       <dt>Payments received</dt><dd>{amount(cost.paymentsReceived)}</dd>
       <dt>Recorded order expenses</dt><dd>{amount(cost.recordedExpenses)}</dd>
       <dt>Recorded material cost</dt><dd>{amount(cost.actualMaterialCost)}</dd>
-      <dt>Conversion estimate from recorded time</dt><dd>{amount(cost.actualConversionCost)}</dd>
+      <dt>Labour from recorded time</dt><dd>{amount(cost.actualLabourCost)}</dd>
+      <dt>Machine from recorded time</dt><dd>{amount(cost.actualMachineCost)}</dd>
       <dt>Recorded direct cost including modeled conversion</dt><dd>{amount(cost.actualDirectCost)}</dd>
       <dt>Modeled contribution at dispatch</dt><dd>{amount(cost.modeledContribution)}</dd>
       <dt>Finished length</dt><dd>{mm(cost.finishedLengthMm)}</dd>
@@ -537,7 +542,7 @@ function CostSummary({ cost }) {
       <dt>Actual material used including kerf</dt><dd>{mm(cost.actualMaterialUsedMm)}</dd>
       <dt>Kerf loss</dt><dd>{mm(cost.actualKerfMm)}</dd>
     </dl>
-    <p>INR. Material includes kerf and excludes reusable remnants. Conversion uses ₹600 per active hour.
+    <p>Material cost includes kerf and scrap and excludes reusable remnants. Labour and machine charges use rates saved when work started.
       Contribution includes recorded expenses but excludes overhead and taxes. Payments do not change contribution; this is not statutory operating profit.</p>
   </div>;
 }

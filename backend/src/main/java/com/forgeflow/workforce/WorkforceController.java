@@ -5,7 +5,11 @@ import com.forgeflow.concurrency.PlanningLockRepository;
 import com.forgeflow.factorytime.FactoryTime;
 import com.forgeflow.factorytime.FactoryCalendar;
 import java.security.Principal;
+import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
@@ -23,8 +27,10 @@ public class WorkforceController {
     private final FactoryCalendar calendar;
 
     private final FactoryAccess access;
+    private final FactoryProfile profile;
 
-    public WorkforceController(JdbcTemplate jdbc, PlanningLockRepository lock, FactoryAccess access, FactoryTime time, FactoryCalendar calendar) {
+    public WorkforceController(JdbcTemplate jdbc, PlanningLockRepository lock, FactoryAccess access, FactoryTime time, FactoryCalendar calendar, FactoryProfile profile) {
+        this.profile = profile;
         this.calendar = calendar;
         this.time = time;
         this.access = access;
@@ -32,7 +38,20 @@ public class WorkforceController {
         this.lock = lock;
     }
 
-    record Employee(String name, String department, String skill, String shiftStart, String shiftEnd) {}
+    @GetMapping("/profile")
+    FactoryProfile.Setup profile(Principal actor) {
+        requireManager(actor);
+        return profile.setup();
+    }
+
+    @PutMapping("/profile")
+    FactoryProfile.Setup saveProfile(Principal actor, @RequestBody FactoryProfile.Input input) {
+        requireManager(actor);
+        return profile.save(actor.getName(), input);
+    }
+
+    record Employee(String name, String department, String skill, String shiftStart, String shiftEnd, List<String> additionalSkills) {}
+    record LeaveDay(LocalDate date, String reason) {}
     record Machine(String name, String skill, boolean active) {}
 
     @GetMapping
@@ -40,6 +59,12 @@ public class WorkforceController {
         requireManager(actor);
         return Map.of(
             "employees", jdbc.queryForList("SELECT id, name, department, skill, shift_start, shift_end FROM employees ORDER BY id"),
+            "qualifications", jdbc.queryForList("SELECT employee_id,skill_code FROM employee_additional_skills ORDER BY employee_id,skill_code"),
+            "leave", jdbc.queryForList("SELECT employee_id,leave_date,reason FROM employee_leave_days ORDER BY leave_date,employee_id"),
+            "workloads", jdbc.queryForList("""
+                SELECT employee_id, COUNT(*) AS jobs, SUM(end_epoch-start_epoch) AS seconds FROM assignments
+                WHERE status IN ('ASSIGNED','IN_PROGRESS','PAUSED') GROUP BY employee_id
+                """),
             "machines", jdbc.queryForList("SELECT id, name, skill, active FROM machines ORDER BY id")
         );
     }
@@ -52,10 +77,12 @@ public class WorkforceController {
         lock.lockFactory();
         requireManager(actor);
         requireCatalog(employee);
+        var skills = additionalSkills(employee, List.of());
         long id = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) + 1 FROM employees", Long.class);
         jdbc.update("INSERT INTO employees (id, name, department, skill, shift_start, shift_end) VALUES (?, ?, ?, ?, ?, ?)",
             id, employee.name().strip(), employee.department().strip(), employee.skill().strip().toUpperCase(java.util.Locale.ROOT),
             employee.shiftStart(), employee.shiftEnd());
+        saveSkills(id, skills);
         audit(actor, "EMPLOYEE_CREATED", id);
         return Map.of("id", id);
     }
@@ -83,12 +110,15 @@ public class WorkforceController {
         requireManager(actor);
         if (jdbc.queryForObject("SELECT COUNT(*) FROM employees WHERE id = ?", Integer.class, id) == 0)
             throw new IllegalArgumentException("Unknown employee.");
+        var skills = additionalSkills(employee, jdbc.queryForList(
+            "SELECT skill_code FROM employee_additional_skills WHERE employee_id=?", String.class, id));
         var commitments = jdbc.queryForList("SELECT a.work_order, a.scheduled_start, a.scheduled_end, a.start_epoch, a.end_epoch, w.required_skill FROM assignments a JOIN work_orders w ON w.code = a.work_order WHERE a.employee_id = ? AND a.status IN ('ASSIGNED','IN_PROGRESS','PAUSED')", id);
         for (var commitment : commitments) {
             var start = ((java.sql.Timestamp) commitment.get("SCHEDULED_START")).toLocalDateTime();
             var end = ((java.sql.Timestamp) commitment.get("SCHEDULED_END")).toLocalDateTime();
             if (!"Cutting".equals(employee.department().strip())
-                || !employee.skill().strip().equalsIgnoreCase((String) commitment.get("REQUIRED_SKILL"))
+                || (!employee.skill().strip().equalsIgnoreCase((String) commitment.get("REQUIRED_SKILL"))
+                    && !skills.contains(commitment.get("REQUIRED_SKILL")))
                 || commitment.get("START_EPOCH")==null || commitment.get("END_EPOCH")==null
                 || !calendar.available(employee.shiftStart(), employee.shiftEnd(),
                     java.time.Instant.ofEpochSecond(((Number)commitment.get("START_EPOCH")).longValue()),
@@ -97,6 +127,7 @@ public class WorkforceController {
         }
         requireCatalog(employee);
         jdbc.update("UPDATE employees SET name=?, department=?, skill=?, shift_start=?, shift_end=? WHERE id=?", employee.name().strip(), employee.department().strip(), employee.skill().strip().toUpperCase(java.util.Locale.ROOT), employee.shiftStart(), employee.shiftEnd(), id);
+        saveSkills(id, skills);
         audit(actor, "EMPLOYEE_UPDATED", id);
         return Map.of("id", id);
     }
@@ -118,6 +149,71 @@ public class WorkforceController {
         jdbc.update("UPDATE machines SET name=?, skill=?, active=? WHERE id=?", machine.name().strip(), machine.skill().strip().toUpperCase(java.util.Locale.ROOT), machine.active() ? 1 : 0, id);
         audit(actor, "MACHINE_UPDATED", id);
         return Map.of("id", id);
+    }
+
+    @GetMapping("/employees/{id}/history")
+    List<Map<String, Object>> employeeHistory(@PathVariable long id, Principal actor) {
+        requireManager(actor);
+        return jdbc.queryForList("""
+            SELECT a.id,a.work_order,a.status,a.scheduled_start,a.scheduled_end,r.active_seconds
+            FROM assignments a LEFT JOIN production_runs r ON r.assignment_id=a.id
+            WHERE a.employee_id=? ORDER BY a.start_epoch DESC,a.id DESC FETCH FIRST 50 ROWS ONLY
+            """, id);
+    }
+
+    @PostMapping("/employees/{id}/leave")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    public void addLeave(@PathVariable long id, @RequestBody LeaveDay input, Principal actor) {
+        if (input.date() == null || input.date().getYear() < 1 || input.date().getYear() > 9998 ||
+            input.reason() == null || input.reason().isBlank() || input.reason().strip().length() > 250)
+            throw new IllegalArgumentException("Enter a valid leave date and a reason of up to 250 characters.");
+        lock.lockFactory();
+        requireManager(actor);
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM employees WHERE id=?", Integer.class, id) == 0)
+            throw new IllegalArgumentException("Choose an existing employee.");
+        var day = input.date();
+        var committed = jdbc.queryForList("""
+            SELECT work_order FROM assignments WHERE employee_id=? AND status IN ('ASSIGNED','IN_PROGRESS','PAUSED')
+            AND (start_epoch IS NULL OR end_epoch IS NULL OR (start_epoch<? AND end_epoch>?))
+            """, String.class, id, day.plusDays(1).atStartOfDay(time.zoneId()).toEpochSecond(),
+                day.atStartOfDay(time.zoneId()).toEpochSecond());
+        if (!committed.isEmpty())
+            throw new CommitmentConflict("Leave conflicts with assigned work " + String.join(", ", committed) + ".");
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM employee_leave_days WHERE employee_id=? AND leave_date=?",
+            Integer.class, id, day) > 0) throw new CommitmentConflict("This employee already has leave for that date.");
+        jdbc.update("INSERT INTO employee_leave_days (employee_id,leave_date,reason) VALUES (?,?,?)", id, day, input.reason().strip());
+        calendarAudit(actor, "EMPLOYEE_LEAVE_ADDED", "Employee " + id, day + " / " + input.reason().strip());
+    }
+
+    @DeleteMapping("/employees/{id}/leave/{date}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void revokeLeave(@PathVariable long id, @PathVariable LocalDate date, Principal actor) {
+        lock.lockFactory();
+        requireManager(actor);
+        if (jdbc.update("DELETE FROM employee_leave_days WHERE employee_id=? AND leave_date=?", id, date) == 0)
+            throw new IllegalArgumentException("No leave exists for that employee and date.");
+        calendarAudit(actor, "EMPLOYEE_LEAVE_REVOKED", "Employee " + id, date.toString());
+    }
+
+    private Set<String> additionalSkills(Employee employee, List<String> existing) {
+        var proposed = employee.additionalSkills() == null ? existing : employee.additionalSkills();
+        if (proposed.size() > 50) throw new IllegalArgumentException("Choose up to 50 additional skills.");
+        var validated = new LinkedHashSet<String>();
+        for (String skill : proposed) {
+            if (!validText(skill)) throw new IllegalArgumentException("Choose configured skills.");
+            requireSkill(skill);
+            validated.add(skill.strip().toUpperCase(Locale.ROOT));
+        }
+        validated.remove(employee.skill().strip().toUpperCase(Locale.ROOT));
+        return validated;
+    }
+
+    private void saveSkills(long employee, Set<String> skills) {
+        jdbc.update("DELETE FROM employee_additional_skills WHERE employee_id=?", employee);
+        for (String skill : skills)
+            jdbc.update("INSERT INTO employee_additional_skills (employee_id,skill_code) VALUES (?,?)", employee, skill);
     }
 
     record CatalogItem(String name, String shiftStart, String shiftEnd) {}
@@ -151,7 +247,7 @@ public class WorkforceController {
                 jdbc.update("INSERT INTO factory_skills VALUES (?)", name);
             }
             case "shifts" -> {
-                validateEmployee(new Employee("Shift", "Shift", "Shift", item.shiftStart(), item.shiftEnd()));
+                validateEmployee(new Employee("Shift", "Shift", "Shift", item.shiftStart(), item.shiftEnd(), null));
                 requireNew("SELECT COUNT(*) FROM (SELECT name FROM factory_shifts UNION ALL SELECT name FROM factory_overnight_shifts) WHERE name=?", name);
                 String table=LocalTime.parse(item.shiftStart()).isBefore(LocalTime.parse(item.shiftEnd())) ? "factory_shifts" : "factory_overnight_shifts";
                 jdbc.update("INSERT INTO " + table + " VALUES (?,?,?)", name, item.shiftStart(), item.shiftEnd());
@@ -170,7 +266,7 @@ public class WorkforceController {
     public void addBreak(@RequestBody BreakInput input, Principal principal) {
         lock.lockFactory(); requireManager(principal);
         if (input==null) throw new IllegalArgumentException("Provide a shift and break.");
-        var shift=new Employee("Shift","Shift","Shift",input.shiftStart(),input.shiftEnd());
+        var shift=new Employee("Shift","Shift","Shift",input.shiftStart(),input.shiftEnd(),null);
         validateEmployee(shift);
         if (jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT shift_start,shift_end FROM factory_shifts UNION ALL SELECT shift_start,shift_end FROM factory_overnight_shifts) WHERE shift_start=? AND shift_end=?",Integer.class,input.shiftStart(),input.shiftEnd())==0)
             throw new IllegalArgumentException("Choose a configured shift.");

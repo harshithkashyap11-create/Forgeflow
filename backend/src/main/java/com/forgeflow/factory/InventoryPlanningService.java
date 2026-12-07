@@ -123,10 +123,11 @@ class InventoryPlanningService {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.cutting());
+        store.profile.requireOpenForNewWork();
         state(input.version() == store.lock.version(), "Stock or planning data changed. Generate a fresh proposal.");
         long id = store.nextPlan();
-        store.jdbc.update("INSERT INTO factory_plans (id,status,strategy,saved_version,kerf_mm) VALUES (?,'PROPOSED',?,?,?)",
-            id, request.strategy().name(), input.version(), request.kerfMm());
+        store.jdbc.update("INSERT INTO factory_plans (id,status,strategy,saved_version,kerf_mm,profile_revision) VALUES (?,'PROPOSED',?,?,?,?)",
+            id, request.strategy().name(), input.version(), request.kerfMm(), store.profile.currentRevision());
         for (var order : input.orders())
             store.jdbc.update("INSERT INTO plan_orders (plan_id,order_id) VALUES (?,?)", id, order.id());
         for (var bar : plan.bars()) {
@@ -143,6 +144,7 @@ class InventoryPlanningService {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.cutting());
+        store.profile.requireOpenForNewWork();
         var view = store.plan(id);
         state("PROPOSED".equals(view.plan().status()), "Only a proposed plan may be approved.");
         state(view.plan().savedVersion() == store.lock.version(), "This proposal is stale. Generate a fresh proposal.");
@@ -219,21 +221,25 @@ class InventoryPlanningService {
         for (var bar : view.bars()) {
             var stock = one(store.jdbc.query("SELECT material,origin_ref,cost FROM stock_units WHERE id=?",
                 (r, i) -> new MaterialLot(r.getString(1), r.getString(2), r.getBigDecimal(3)), bar.stockId()), "Stock unit");
-            BigDecimal remnant = portion(stock.cost(), bar.remaining(), bar.stockLength());
+            boolean reusable = bar.remaining() >= view.remnantMinimumMm();
+            BigDecimal tailValue = portion(stock.cost(), bar.remaining(), bar.stockLength());
             setStock(bar.stockId(), "RESERVED", "CONSUMED");
             store.movement(bar.stockId(), id, "CONSUME", username);
-            if (bar.remaining() > 0) {
+            if (reusable) {
                 long newId = nextStock++;
                 store.jdbc.update("""
                     INSERT INTO stock_units (id,material,origin_ref,parent_id,length_mm,cost,status)
                     VALUES (?,?,?,?,?,?,'AVAILABLE')
-                    """, newId, stock.material(), stock.origin(), bar.stockId(), bar.remaining(), remnant);
+                    """, newId, stock.material(), stock.origin(), bar.stockId(), bar.remaining(), tailValue);
                 store.movement(newId, id, "REMNANT", username);
+            } else if (bar.remaining() > 0) {
+                store.jdbc.update("INSERT INTO cutting_scrap (plan_id,stock_id,length_mm,material_value) VALUES (?,?,?,?)",
+                    id, bar.stockId(), bar.remaining(), tailValue);
             }
             long used = bar.stockLength() - bar.remaining();
             long cumulative = 0;
             BigDecimal allocated = BigDecimal.ZERO;
-            BigDecimal consumed = stock.cost().subtract(remnant);
+            BigDecimal consumed = reusable ? stock.cost().subtract(tailValue) : stock.cost();
             for (var cut : new TreeMap<>(bar.cuts()).entrySet()) {
                 cumulative += (long) (orders.get(cut.getKey()).lengthMm() + view.plan().kerfMm()) * cut.getValue();
                 BigDecimal target = portion(consumed, cumulative, used);

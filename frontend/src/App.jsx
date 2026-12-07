@@ -41,39 +41,80 @@ function App() {
   const [auth, setAuth] = useState(null);
   const [loginError, setLoginError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [page, setPage] = useState("assignments");
+  const [page, setPage] = useState("factory");
+  const [starting, setStarting] = useState(true);
+  const [demo, setDemo] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
   const canPlan = auth?.canPlan;
+
+  async function sessionOptions() {
+    const response = await fetch(`${API}/session/csrf`);
+    if (!response.ok) throw new Error("Could not reach the sign-in service.");
+    const options = await response.json();
+    setDemo(options.demo);
+    return options;
+  }
+
+  useEffect(() => {
+    let active = true;
+    async function restoreSession() {
+      try {
+        const response = await fetch(`${API}/session`);
+        if (response.ok) {
+          const session = await response.json();
+          if (active) setAuth(session);
+        } else if (active) {
+          await sessionOptions();
+        }
+      } catch (error) {
+        if (active) setLoginError(error.message);
+      } finally {
+        if (active) setStarting(false);
+      }
+    }
+    restoreSession();
+    return () => { active = false; };
+  }, []);
+
   async function signIn(username, password) {
     setBusy(true);
     setLoginError("");
     try {
-      const encoded = btoa(
-        String.fromCharCode(
-          ...new TextEncoder().encode(`${username}:${password}`),
-        ),
-      );
-      const response = await fetch(`${API}/session`, {
-        headers: { Authorization: `Basic ${encoded}` },
-        credentials: "same-origin",
+      const { csrfToken } = await sessionOptions();
+      const response = await fetch(`${API}/session/login`, {
+        method: "POST",
+        headers: { "X-CSRF-TOKEN": csrfToken },
+        body: new URLSearchParams({ username, password }),
       });
-      if (!response.ok)
-        throw new Error(
-          response.status === 401
-            ? "Incorrect username or password."
-            : "Could not start a session. Check that the server is running.",
-        );
-      const session = await response.json();
+      if (response.status === 401) throw new Error("Incorrect username or password.");
+      if (!response.ok) throw new Error("Could not start a session.");
+      const profile = await fetch(`${API}/session`);
+      if (!profile.ok) throw new Error("Could not read the session. Enable site cookies and try again.");
+      setAuth(await profile.json());
       setPage("factory");
-      setAuth({ ...session, authorization: `Basic ${encoded}` });
     } catch (error) {
       setLoginError(error.message || "Could not connect to the server.");
     } finally {
       setBusy(false);
     }
   }
+
+  async function signOut() {
+    setSignOutError("");
+    try {
+      const { csrfToken } = await sessionOptions();
+      const response = await fetch(`${API}/session/logout`, {
+        method: "POST", headers: { "X-CSRF-TOKEN": csrfToken },
+      });
+      if (!response.ok && response.status !== 401) throw new Error("Sign-out could not be confirmed. Try again.");
+      setAuth(null);
+    } catch (error) {
+      setSignOutError(error.message);
+    }
+  }
+
   async function request(path, options = {}) {
     const headers = {
-      Authorization: auth.authorization,
       ...(options.body
         ? { "Content-Type": "application/json", "X-CSRF-TOKEN": auth.csrfToken }
         : {}),
@@ -101,11 +142,17 @@ function App() {
       );
       error.data = data;
       error.status = response.status;
+      if (response.status === 401) {
+        setAuth(null);
+        setLoginError(error.message);
+        sessionOptions().catch(() => {});
+      }
       throw error;
     }
     return data;
   }
-  if (!auth) return <Login signIn={signIn} error={loginError} busy={busy} />;
+  if (starting) return <main className="content"><p role="status">Loading workspace…</p></main>;
+  if (!auth) return <Login signIn={signIn} error={loginError} busy={busy} demo={demo} />;
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -152,8 +199,9 @@ function App() {
               <strong>{auth.username}</strong>
               <small>{auth.role}</small>
             </span>
-            <button onClick={() => setAuth(null)}>Sign out</button>
+            <button onClick={signOut}>Sign out</button>
           </div>
+          {signOutError && <p role="alert">{signOutError}</p>}
         </div>
       </aside>
       <main className="main">
@@ -180,7 +228,7 @@ function App() {
   );
 }
 
-function Login({ signIn, error, busy }) {
+function Login({ signIn, error, busy, demo }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   return (
@@ -236,7 +284,7 @@ function Login({ signIn, error, busy }) {
           <button className="btn primary-btn w-100" disabled={busy}>
             {busy ? "Signing in…" : "Sign in"} <span aria-hidden="true">→</span>
           </button>
-          <button
+          {demo && <><button
             type="button"
             className="demo-button"
             disabled={busy}
@@ -244,7 +292,7 @@ function Login({ signIn, error, busy }) {
           >
             Open demo as manager <span>↗</span>
           </button>
-          <small>Demo credentials are provided for this prototype.</small>
+          <small>This demo uses fictional data.</small></>}
         </form>
       </div>
     </div>
@@ -1006,11 +1054,11 @@ function Cutting({ request }) {
 }
 
 function Workforce({ request }) {
-  const [data, setData] = useState({ employees: [], machines: [] });
+  const [data, setData] = useState({ employees: [], machines: [], qualifications: [], leave: [], workloads: [] });
   const [catalog, setCatalog] = useState({ departments: [], skills: [], shifts: [] });
   const [employeeId, setEmployeeId] = useState(null);
   const [machineId, setMachineId] = useState(null);
-  const [employee, setEmployee] = useState({ name: "", department: "Cutting", skill: "CUTTING", shiftStart: "09:00", shiftEnd: "18:00" });
+  const [employee, setEmployee] = useState({ name: "", department: "Cutting", skill: "CUTTING", additionalSkills: [], shiftStart: "09:00", shiftEnd: "18:00" });
   const [machine, setMachine] = useState({ name: "", skill: "CUTTING", active: true });
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
@@ -1024,7 +1072,7 @@ function Workforce({ request }) {
       const id = type === "employees" ? employeeId : machineId;
       await request("/workforce/" + type + (id == null ? "" : "/" + id), { method: id == null ? "POST" : "PUT", body: JSON.stringify(values) });
       setMessage(id == null ? "Resource added." : "Resource updated.");
-      if (type === "employees") { setEmployeeId(null); setEmployee({ name: "", department: "Cutting", skill: "CUTTING", shiftStart: "09:00", shiftEnd: "18:00" }); }
+      if (type === "employees") { setEmployeeId(null); setEmployee({ name: "", department: "Cutting", skill: "CUTTING", additionalSkills: [], shiftStart: "09:00", shiftEnd: "18:00" }); }
       else { setMachineId(null); setMachine({ name: "", skill: "CUTTING", active: true }); }
       await load();
     } catch (error) { setMessage(error.message); }
@@ -1049,6 +1097,17 @@ function Workforce({ request }) {
               onChange={(event) => setEmployee({ ...employee, skill: event.target.value })}>
               {catalog.skills.map((value) => <option key={value}>{value}</option>)}
             </select></div>
+          <fieldset>
+            <legend>Additional qualifications</legend>
+            {catalog.skills.filter((value) => value !== employee.skill).map((value) =>
+              <label className="field" key={value}><input type="checkbox"
+                checked={employee.additionalSkills.includes(value)}
+                onChange={(event) => {
+                  const additionalSkills = event.target.checked
+                    ? [...employee.additionalSkills, value] : employee.additionalSkills.filter((skill) => skill !== value);
+                  setEmployee({ ...employee, additionalSkills });
+                }} /> {value}</label>)}
+          </fieldset>
           <div className="field"><label htmlFor="employee-shift">Shift</label>
             <select id="employee-shift" className="form-select" value={employee.shiftStart + "-" + employee.shiftEnd}
               onChange={(event) => {
@@ -1058,10 +1117,23 @@ function Workforce({ request }) {
               {catalog.shifts.map((row) => <option key={row.NAME} value={row.SHIFT_START + "-" + row.SHIFT_END}>{row.NAME}</option>)}
             </select></div>
           <button className="btn primary-btn" disabled={pending}>{employeeId == null ? "Add employee" : "Save employee"}</button>
-          {employeeId != null && <button type="button" onClick={() => { setEmployeeId(null); setEmployee({ name: "", department: "Cutting", skill: "CUTTING", shiftStart: "09:00", shiftEnd: "18:00" }); }}>Cancel edit</button>}
+          {employeeId != null && <button type="button" onClick={() => { setEmployeeId(null); setEmployee({ name: "", department: "Cutting", skill: "CUTTING", additionalSkills: [], shiftStart: "09:00", shiftEnd: "18:00" }); }}>Cancel edit</button>}
         </form>
         <h2>Employees</h2>
-        <ul>{data.employees.map(row => <li key={row.ID}>{row.NAME} · {row.DEPARTMENT} · {row.SKILL} · {row.SHIFT_START}–{row.SHIFT_END} <button type="button" onClick={() => { setEmployeeId(row.ID); setEmployee({name:row.NAME, department:row.DEPARTMENT, skill:row.SKILL, shiftStart:row.SHIFT_START, shiftEnd:row.SHIFT_END}); }}>Edit</button></li>)}</ul>
+        <ul>{data.employees.map((row) => {
+          const additionalSkills = data.qualifications.filter((item) => item.EMPLOYEE_ID === row.ID).map((item) => item.SKILL_CODE);
+          const workload = data.workloads.find((item) => item.EMPLOYEE_ID === row.ID);
+          const hours = Math.round((workload?.SECONDS ?? 0) / 36) / 100;
+          return <li key={row.ID}>
+            {row.NAME} · {row.DEPARTMENT} · {[row.SKILL, ...additionalSkills].join(", ")} · {row.SHIFT_START}–{row.SHIFT_END}
+            {" · "}{workload?.JOBS ?? 0} current jobs, {hours} hours{" "}
+            <button type="button" onClick={() => {
+              setEmployeeId(row.ID);
+              setEmployee({ name: row.NAME, department: row.DEPARTMENT, skill: row.SKILL, additionalSkills,
+                shiftStart: row.SHIFT_START, shiftEnd: row.SHIFT_END });
+            }}>Edit {row.NAME}</button>
+          </li>;
+        })}</ul>
       </section>
       <section className="form-panel"><h2>{machineId == null ? "Add machine" : "Edit machine"}</h2>
         <form onSubmit={event => save(event, "machines", machine)}>
@@ -1074,7 +1146,7 @@ function Workforce({ request }) {
         <h2>Machines</h2><ul>{data.machines.map(row => <li key={row.ID}>{row.NAME} · {row.SKILL} · {row.ACTIVE ? "Active" : "Inactive"} <button type="button" onClick={() => { setMachineId(row.ID); setMachine({name:row.NAME, skill:row.SKILL, active:Boolean(row.ACTIVE)}); }}>Edit</button></li>)}</ul>
       </section>
     </div>
-    <FactoryAdministration request={request} employees={data.employees} onCatalog={setCatalog} />
+    <FactoryAdministration request={request} employees={data.employees} onCatalog={setCatalog} leave={data.leave} onResources={load} />
   </div>;
 }
 export default App;

@@ -19,3 +19,15 @@ COMMIT;
 @@V010__production_clock_instants.sql
 INSERT INTO forgeflow_schema_history(version_no,description) VALUES (10,'Production execution clock instants');
 COMMIT;
+@@V011__browser_session_revocation.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (11,'Browser session revocation');
+COMMIT;
+@@V012__factory_profile.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (12,'Versioned factory profile');
+COMMIT;
+@@V013__employee_availability.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (13,'Employee qualifications and dated leave');
+COMMIT;
+@@V014__operational_responsibilities.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (14,'Department-scoped operational responsibilities');
+COMMIT;

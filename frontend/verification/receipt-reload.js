@@ -26,7 +26,7 @@ async (page) => {
   if (!originalOutcome || !originalPayload.receiptReference) throw new Error("The first receipt did not reach the server");
 
   await page.reload();
-  await signIn();
+  await page.getByRole("button", { name: "Retry pending receipt" }).waitFor();
   let replayPayload;
   await page.route(url, async (route) => {
     replayPayload = route.request().postDataJSON();

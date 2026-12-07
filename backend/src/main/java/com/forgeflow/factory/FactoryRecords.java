@@ -20,7 +20,7 @@ final class FactoryRecords {
                  BigDecimal sellingPrice, BigDecimal quotedCost, String dispatchRef) {}
     record Stock(long id, String material, String origin, Long parentId, int lengthMm, BigDecimal cost, String status) {}
     record PlanHeader(long id, String status, String strategy, long savedVersion, int kerfMm, String workOrder) {}
-    record PlanView(PlanHeader plan, List<Long> orders, List<StockCutting.Bar> bars) {}
+    record PlanView(PlanHeader plan, List<Long> orders, List<StockCutting.Bar> bars, int remnantMinimumMm) {}
 
     record Scenario(Object current, StockCutting.Plan proposed, Integer barsDifference,
                     Long remnantDifferenceMm, String infeasibleReason) {}
@@ -36,6 +36,7 @@ final class FactoryRecords {
                LocalDateTime scheduledEnd, String status) {}
     record Cost(String currency, BigDecimal quotedRevenue, BigDecimal estimatedOrderCost,
                 BigDecimal actualMaterialCost, BigDecimal actualConversionCost, BigDecimal actualDirectCost,
+                BigDecimal actualLabourCost, BigDecimal actualMachineCost,
                 BigDecimal modeledContribution, Long allocatedActiveSeconds, long finishedLengthMm,
                 Long plannedInputShareMm, Long actualMaterialUsedMm, Long actualKerfMm,
                 BigDecimal paymentsReceived, BigDecimal recordedExpenses) {}

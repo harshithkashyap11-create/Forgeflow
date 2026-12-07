@@ -8,8 +8,14 @@ import java.util.Set;
 /** Inputs are factory-local; algorithms resolve them strictly to instants in the configured zone. */
 public interface SchedulingStrategy {
     record Job(String workOrder,String skill,long durationSeconds) {}
-    record Employee(long id,String skill,LocalTime shiftStart,LocalTime shiftEnd,List<AvailabilityRules.Break> breaks) {
-        public Employee(long id,String skill,LocalTime start,LocalTime end) { this(id,skill,start,end,List.of()); }
+    record Employee(long id,Set<String> skills,LocalTime shiftStart,LocalTime shiftEnd,
+                    List<AvailabilityRules.Break> breaks, Set<LocalDate> leave) {
+        public Employee(long id,String skill,LocalTime start,LocalTime end) {
+            this(id,skill,start,end,List.of());
+        }
+        public Employee(long id,String skill,LocalTime start,LocalTime end,List<AvailabilityRules.Break> breaks) {
+            this(id,Set.of(skill),start,end,breaks,Set.of());
+        }
     }
     record Machine(long id,String skill) {}
     record Booking(long employeeId,long machineId,LocalDateTime start,LocalDateTime end) {}

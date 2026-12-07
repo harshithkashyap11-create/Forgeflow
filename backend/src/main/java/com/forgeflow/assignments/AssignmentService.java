@@ -165,7 +165,11 @@ public class AssignmentService {
     var employee = employees.get(0);
     var machine = machines.get(0);
     var order = orders.get(0);
-    if (!Objects.equals(employee.get("SKILL"), order.get("REQUIRED_SKILL"))
+    var requiredSkill = order.get("REQUIRED_SKILL");
+    boolean qualified = Objects.equals(employee.get("SKILL"), requiredSkill) ||
+        jdbc.queryForObject("SELECT COUNT(*) FROM employee_additional_skills WHERE employee_id=? AND skill_code=?",
+            Integer.class, r.employeeId(), requiredSkill) != 0;
+    if (!qualified
         || !Objects.equals(machine.get("SKILL"), order.get("REQUIRED_SKILL"))
         || ((Number) machine.get("ACTIVE")).intValue() != 1
         || ((Number) order.get("MATERIAL_READY")).intValue() != 1)
@@ -182,6 +186,8 @@ public class AssignmentService {
       reject("Employee or machine is occupied by started or paused work.");
     LocalTime shiftStart = LocalTime.parse((String) employee.get("SHIFT_START"));
     LocalTime shiftEnd = LocalTime.parse((String) employee.get("SHIFT_END"));
+    if (calendar.onLeave(r.employeeId(), startInstant, endInstant))
+      reject("Employee is on leave during the requested time.");
     if (!calendar.available(shiftStart.toString(),shiftEnd.toString(),startInstant,endInstant))
       reject("Assignment must fit the employee shift and avoid breaks and holidays.");
     if (jdbc.queryForObject(
@@ -203,7 +209,7 @@ public class AssignmentService {
       LocalDateTime end = time.local(candidateInstant.plus(duration));
       try { if (!time.instant(candidate).equals(candidateInstant) || !time.instant(end).equals(candidateInstant.plus(duration))) candidate = null; }
       catch (IllegalArgumentException ambiguous) { candidate = null; }
-      if (candidate == null || !calendar.available(shiftStart.toString(),shiftEnd.toString(),candidateInstant,candidateInstant.plus(duration))) {
+      if (candidate == null || calendar.onLeave(r.employeeId(), candidateInstant, candidateInstant.plus(duration)) || !calendar.available(shiftStart.toString(),shiftEnd.toString(),candidateInstant,candidateInstant.plus(duration))) {
         candidate = null;
         end = null;
       }

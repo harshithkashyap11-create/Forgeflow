@@ -11,7 +11,6 @@ import static com.forgeflow.factory.FactoryStore.*;
 
 @Service
 class OrdersService {
-    private static final BigDecimal ACTIVE_HOUR_RATE = new BigDecimal("600.00");
     private final FactoryStore store;
 
     OrdersService(FactoryStore store) { this.store = store; }
@@ -26,6 +25,7 @@ class OrdersService {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.operations("Sales"));
+        store.profile.requireOpenForNewWork();
         long id = store.nextOrder();
         store.jdbc.update("INSERT INTO factory_orders (id, customer, material, length_mm, quantity, status) VALUES (?,?,?,?,?,'ENQUIRY')",
             id, customer, material, input.lengthMm(), input.quantity());
@@ -44,7 +44,7 @@ class OrdersService {
         var order = store.order(id);
         state("ENQUIRY".equals(order.status()) || "QUOTED".equals(order.status()), "Only enquiries or open quotes can be quoted.");
         store.jdbc.update("UPDATE factory_orders SET status='QUOTED', selling_price=?, quoted_cost=? WHERE id=?", price, estimate, id);
-        store.audit(username, "QUOTE_RECORDED", "Order " + id, "Selling price INR " + price + ", estimated cost INR " + estimate);
+        store.audit(username, "QUOTE_RECORDED", "Order " + id, "Selling price " + price + ", estimated cost " + estimate);
         store.lock.incrementVersion();
     }
 
@@ -52,8 +52,15 @@ class OrdersService {
     public void approve(String username, long id) {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
-        actor.require(actor.manager() || actor.executive());
-        state("QUOTED".equals(store.order(id).status()), "Record a quote before approving the order.");
+        actor.require(actor.salesApproval());
+        store.profile.requireOpenForNewWork();
+        var quote = store.order(id);
+        state("QUOTED".equals(quote.status()), "Record a quote before approving the order.");
+        if (!actor.manager() && !actor.executive()) {
+            BigDecimal limit = store.profile.operatingContext().salesApprovalLimit();
+            state(limit.signum() > 0 && quote.sellingPrice().compareTo(limit) <= 0,
+                "This quotation requires factory management approval.");
+        }
         change(username, id, "APPROVED", null);
     }
 
@@ -62,7 +69,7 @@ class OrdersService {
         String notes = text(input.notes(), 250, "inspection notes");
         store.lock.lockFactory();
         var actor = store.access.actor(username);
-        actor.require(actor.cutting());
+        actor.require(actor.quality());
         var order = store.order(id);
         state("PRODUCED".equals(order.status()), "Only completed production can be inspected.");
         if (input.acceptedQuantity() < 0 || input.acceptedQuantity() > order.quantity()) {
@@ -89,8 +96,9 @@ class OrdersService {
     @Transactional(readOnly = true)
     public Cost cost(String username, long id) {
         var actor = store.access.actor(username);
-        actor.require(actor.manager() || actor.executive());
+        actor.require(actor.financeView());
         var order = store.order(id);
+        String currency = store.profile.operatingContext().currency();
         BigDecimal payments = total(id, "PAYMENT");
         BigDecimal expenses = total(id, "EXPENSE");
         long finished = (long) order.lengthMm() * order.quantity();
@@ -103,7 +111,15 @@ class OrdersService {
                 (SELECT SUM(r.active_seconds) FROM assignments a JOIN production_runs r ON r.assignment_id=a.id
                  WHERE a.work_order=p.work_order AND a.status='COMPLETED') AS seconds,
                 (SELECT SUM(1.0 * o.length_mm * o.quantity) FROM plan_orders all_orders
-                 JOIN factory_orders o ON o.id=all_orders.order_id WHERE all_orders.plan_id=p.id) AS batch_length
+                 JOIN factory_orders o ON o.id=all_orders.order_id WHERE all_orders.plan_id=p.id) AS batch_length,
+                (SELECT SUM(r.active_seconds * COALESCE(c.labour_rate,600))
+                 FROM assignments a JOIN production_runs r ON r.assignment_id=a.id
+                 LEFT JOIN factory_profile_revisions c ON c.revision=r.rate_revision
+                 WHERE a.work_order=p.work_order AND a.status='COMPLETED') AS labour_seconds,
+                (SELECT SUM(r.active_seconds * COALESCE(c.machine_rate,0))
+                 FROM assignments a JOIN production_runs r ON r.assignment_id=a.id
+                 LEFT JOIN factory_profile_revisions c ON c.revision=r.rate_revision
+                 WHERE a.work_order=p.work_order AND a.status='COMPLETED') AS machine_seconds
             FROM plan_orders po JOIN factory_plans p ON p.id=po.plan_id
             WHERE po.order_id=? AND p.status IN ('APPROVED','PUBLISHED','CONSUMED')
             """, (r, i) -> {
@@ -114,19 +130,25 @@ class OrdersService {
                 var seconds = r.getBigDecimal(5);
                 Long active = seconds == null ? null : seconds.multiply(BigDecimal.valueOf(finished))
                     .divide(r.getBigDecimal(6), 0, RoundingMode.HALF_UP).longValueExact();
-                BigDecimal conversion = active == null ? null : ACTIVE_HOUR_RATE.multiply(BigDecimal.valueOf(active))
-                    .divide(BigDecimal.valueOf(3600), 2, RoundingMode.HALF_UP);
+                BigDecimal labour = allocatedCost(r.getBigDecimal(7), finished, r.getBigDecimal(6));
+                BigDecimal machine = allocatedCost(r.getBigDecimal(8), finished, r.getBigDecimal(6));
+                BigDecimal conversion = labour == null ? null : labour.add(machine);
                 BigDecimal direct = conversion == null || material == null ? null : material.add(conversion).add(expenses);
                 BigDecimal contribution = direct == null || !"DISPATCHED".equals(order.status()) ? null
                     : order.sellingPrice().subtract(direct);
-                return new Cost("INR", order.sellingPrice(), order.quotedCost(), material, conversion, direct,
+                return new Cost(currency, order.sellingPrice(), order.quotedCost(), material, conversion, direct, labour, machine,
                     contribution, active, finished, inputShare, material == null ? null : finished + kerf,
                     material == null ? null : kerf, payments, expenses);
             }, id);
-        return results.isEmpty() ? new Cost("INR", order.sellingPrice(), order.quotedCost(), null, null,
-            null, null, null, finished, null, null, null, payments, expenses) : results.getFirst();
+        return results.isEmpty() ? new Cost(currency, order.sellingPrice(), order.quotedCost(), null, null,
+            null, null, null, null, null, finished, null, null, null, payments, expenses) : results.getFirst();
     }
 
+
+    private BigDecimal allocatedCost(BigDecimal rateSeconds, long finishedLength, BigDecimal batchLength) {
+        return rateSeconds == null ? null : rateSeconds.multiply(BigDecimal.valueOf(finishedLength))
+            .divide(batchLength.multiply(BigDecimal.valueOf(3600)), 2, RoundingMode.HALF_UP);
+    }
 
     private BigDecimal total(long order, String kind) {
         return store.jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM order_financial_records WHERE order_id=? AND kind=?", BigDecimal.class, order, kind);
@@ -141,7 +163,7 @@ class OrdersService {
         String reference = text(input.reference(), 100, "a unique reference");
         store.lock.lockFactory();
         var actor = store.access.actor(username);
-        actor.require(actor.manager());
+        actor.require(actor.financeRecord());
         var existingOrder = store.order(order);
         state(existingOrder.sellingPrice() != null, "Record a quotation first.");
         state(store.jdbc.queryForObject("SELECT COUNT(*) FROM order_financial_records WHERE reference=?", Integer.class, reference) == 0,
@@ -154,7 +176,7 @@ class OrdersService {
             return p;
         }, keys);
         long id = java.util.Objects.requireNonNull(keys.getKey()).longValue();
-        store.audit(username, "FINANCIAL_RECORDED", "Order " + order, input.kind() + " " + reference + " INR " + amount);
+        store.audit(username, "FINANCIAL_RECORDED", "Order " + order, input.kind() + " " + reference + " " + amount);
         store.lock.incrementVersion();
         return Map.of("id", id);
     }
@@ -164,7 +186,7 @@ class OrdersService {
         String reason = text(input.reason(), 250, "a reversal reason");
         store.lock.lockFactory();
         var actor = store.access.actor(username);
-        actor.require(actor.manager());
+        actor.require(actor.financeReverse());
         var entries = store.jdbc.queryForList("SELECT kind,amount FROM order_financial_records WHERE id=? AND order_id=? AND reversed_id IS NULL", record, order);
         state(!entries.isEmpty(), "Original financial record was not found.");
         state(store.jdbc.queryForObject("SELECT COUNT(*) FROM order_financial_records WHERE reversed_id=?", Integer.class, record) == 0,
@@ -184,7 +206,7 @@ class OrdersService {
 
     public java.util.List<Map<String,Object>> financialHistory(String username, long order) {
         var actor = store.access.actor(username);
-        actor.require(actor.manager() || actor.executive());
+        actor.require(actor.financeView());
         store.order(order);
         return store.jdbc.queryForList("SELECT id,kind,amount,record_date,reference,reversed_id,reason,actor,recorded_at FROM order_financial_records WHERE order_id=? ORDER BY id", order);
     }

@@ -1,13 +1,18 @@
 package com.forgeflow.factory;
 
 import com.forgeflow.algorithms.StockCutting;
+import com.forgeflow.algorithms.SchedulingStrategy;
 import com.forgeflow.auth.FactoryAccess;
 import com.forgeflow.concurrency.PlanningLockRepository;
 import com.forgeflow.factorytime.FactoryTime;
+import com.forgeflow.factorytime.FactoryCalendar;
+import com.forgeflow.workforce.FactoryProfile;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -24,9 +29,11 @@ class FactoryStore {
     final PlanningLockRepository lock;
     final FactoryAccess access;
     private final FactoryTime time;
+    final FactoryProfile profile;
 
     FactoryStore(JdbcTemplate jdbc, PlanningLockRepository lock, FactoryAccess access,
-                 FactoryTime time) {
+                 FactoryTime time, FactoryProfile profile) {
+        this.profile = profile;
         this.jdbc = jdbc;
         this.lock = lock;
         this.access = access;
@@ -45,6 +52,20 @@ class FactoryStore {
     void movement(long stock, Long plan, String action, String actor) {
         jdbc.update("INSERT INTO stock_movements (stock_id, plan_id, action, actor, recorded_at) VALUES (?,?,?,?,?)",
             stock, plan, action, actor, now());
+    }
+
+    List<SchedulingStrategy.Employee> cuttingEmployees(FactoryCalendar calendar, LocalDateTime start, LocalDateTime end) {
+        return jdbc.query("""
+            SELECT e.id,e.skill,e.shift_start,e.shift_end FROM employees e WHERE e.department='Cutting'
+            AND NOT EXISTS (SELECT 1 FROM resource_disruptions d WHERE d.kind='EMPLOYEE' AND d.resource_id=e.id)
+            ORDER BY e.id
+            """, (r, n) -> {
+            long id = r.getLong(1);
+            String shiftStart = r.getString(3), shiftEnd = r.getString(4);
+            return new SchedulingStrategy.Employee(id, calendar.qualifications(id, r.getString(2)),
+                LocalTime.parse(shiftStart), LocalTime.parse(shiftEnd), calendar.breaks(shiftStart, shiftEnd),
+                calendar.leaveDays(id, start.toLocalDate(), end.toLocalDate()));
+        });
     }
 
     long nextOrder() { return jdbc.queryForObject("SELECT COALESCE(MAX(id),0)+1 FROM factory_orders", Long.class); }
@@ -98,7 +119,11 @@ class FactoryStore {
             SELECT b.stock_id, s.length_mm, b.remnant_mm FROM plan_bars b
             JOIN stock_units s ON s.id=b.stock_id WHERE b.plan_id=? ORDER BY b.stock_id
             """, (r, n) -> new StockCutting.Bar(r.getLong(1), r.getInt(2), r.getInt(3), cuts.get(r.getLong(1))), id);
-        return new PlanView(header, orders, bars);
+        int remnantMinimum = jdbc.queryForObject("""
+            SELECT COALESCE(c.remnant_min_mm,1) FROM factory_plans p
+            LEFT JOIN factory_profile_revisions c ON c.revision=p.profile_revision WHERE p.id=?
+            """, Integer.class, id);
+        return new PlanView(header, orders, bars, remnantMinimum);
     }
 
     Job job(long id) {
@@ -130,7 +155,7 @@ class FactoryStore {
     static BigDecimal money(BigDecimal amount) {
         if (amount == null || amount.signum() < 0 || amount.scale() > 2
                 || amount.compareTo(new BigDecimal("999999999.99")) > 0) {
-            throw new IllegalArgumentException("Use a nonnegative INR amount up to 999,999,999.99 with at most two decimal places.");
+            throw new IllegalArgumentException("Use a nonnegative amount up to 999,999,999.99 with at most two decimal places.");
         }
         return amount.setScale(2, RoundingMode.UNNECESSARY);
     }

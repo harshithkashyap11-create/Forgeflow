@@ -96,7 +96,7 @@ class ProductionService {
             case "start" -> {
                 state("ASSIGNED".equals(job.status()), "Only an assigned job can start.");
                 validateActiveResources(job);
-                store.jdbc.update("INSERT INTO production_runs (assignment_id,active_epoch) VALUES (?,?)", id, now);
+                store.jdbc.update("INSERT INTO production_runs (assignment_id,active_epoch,rate_revision) VALUES (?,?,?)", id, now, store.profile.currentRevision());
                 yield "IN_PROGRESS";
             }
             case "pause" -> {

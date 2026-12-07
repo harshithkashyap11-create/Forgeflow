@@ -39,11 +39,11 @@ class FactoryController {
         var actor = actor(principal);
         boolean planning = actor.cutting();
         boolean management = actor.manager() || actor.executive();
-        boolean commercial = actor.operations("Sales") || management;
+        boolean commercial = actor.operations("Sales") || actor.financeView();
         boolean dispatch = actor.operations("Dispatch");
-        var orderRows = commercial || planning || dispatch ? store.orders() : List.<Order>of();
+        var orderRows = commercial || planning || dispatch || actor.quality() ? store.orders() : List.<Order>of();
         var planIds = planning || management ? store.jdbc.queryForList("SELECT id FROM factory_plans ORDER BY id DESC", Long.class) : List.<Long>of();
-        return Map.of("zone", store.zone(), "orders", orderRows.stream().map(order -> visibleOrder(order, commercial)).toList(),
+        return Map.of("zone", store.zone(), "operatingContext", store.profile.operatingContext(), "orders", orderRows.stream().map(order -> visibleOrder(order, commercial)).toList(),
             "plans", planIds.stream().map(store::plan).toList(),
             "stock", planning || actor.operations("Inventory") || management ? store.stock().stream()
                 .map(unit -> visibleStock(unit, actor.operations("Inventory") || management)).toList() : List.of(),

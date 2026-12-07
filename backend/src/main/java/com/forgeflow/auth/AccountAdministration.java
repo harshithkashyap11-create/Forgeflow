@@ -33,9 +33,48 @@ public class AccountAdministration {
     public List<Map<String, Object>> list(String actor) {
         authorized(actor);
         return jdbc.queryForList("""
-            SELECT a.username,a.employee_id,e.name,a.role,a.enabled,a.factory_scope
+            SELECT a.username,a.employee_id,e.name,e.department,a.role,a.enabled,a.factory_scope
             FROM employee_accounts a JOIN employees e ON e.id=a.employee_id ORDER BY a.username
             """);
+    }
+
+    public List<Map<String, Object>> responsibilities(String actor) {
+        authorized(actor);
+        return jdbc.queryForList("SELECT username,responsibility FROM account_responsibilities ORDER BY username,responsibility");
+    }
+
+    @Transactional
+    public void updateResponsibilities(String actor, String username, List<String> responsibilities) {
+        lock.lockFactory();
+        authorized(actor);
+        var departments = jdbc.queryForList("""
+            SELECT e.department FROM employee_accounts a JOIN employees e ON e.id=a.employee_id
+            WHERE a.username=? AND a.factory_scope=0 AND a.role<>'EXECUTIVE'
+            """, String.class, username);
+        if (departments.isEmpty()) throw new IllegalArgumentException("Choose an ordinary departmental account.");
+        if (responsibilities == null || responsibilities.size() > FactoryAccess.Responsibility.values().length)
+            throw new IllegalArgumentException("Select the account's departmental responsibilities.");
+        var grants = new java.util.TreeSet<FactoryAccess.Responsibility>();
+        for (String role : responsibilities) {
+            if (role == null) throw new IllegalArgumentException("Select a valid departmental responsibility.");
+            var grant = FactoryAccess.Responsibility.valueOf(role);
+            if (!grant.department.equals(departments.getFirst()))
+                throw new IllegalArgumentException("This responsibility requires the " + grant.department + " department.");
+            grants.add(grant);
+        }
+        var previous = jdbc.queryForList("SELECT responsibility FROM account_responsibilities WHERE username=? ORDER BY responsibility",
+            String.class, username);
+        var next = grants.stream().map(Enum::name).sorted().toList();
+        if (previous.equals(next)) return;
+        jdbc.update("DELETE FROM account_responsibilities WHERE username=?", username);
+        for (String role : next)
+            jdbc.update("INSERT INTO account_responsibilities (username,responsibility) VALUES (?,?)", username, role);
+        jdbc.update("UPDATE employee_accounts SET session_generation=session_generation+1 WHERE username=?", username);
+        jdbc.update("""
+            INSERT INTO factory_audit (actor,action,subject,detail,recorded_at)
+            VALUES (?,'ACCOUNT_RESPONSIBILITIES_UPDATED',?,?,?)
+            """, actor, username, previous + " → " + next, time.now());
+        lock.incrementVersion();
     }
 
     public String username(Provision request) {
@@ -70,7 +109,7 @@ public class AccountAdministration {
     public void setEnabled(String actor, String username, boolean enabled) {
         lock.lockFactory();
         authorized(actor);
-        if (jdbc.update("UPDATE employee_accounts SET enabled=? WHERE username=? AND factory_scope=0",
+        if (jdbc.update("UPDATE employee_accounts SET enabled=?,session_generation=session_generation+1 WHERE username=? AND factory_scope=0",
             enabled ? 1 : 0, username) != 1) {
             throw new IllegalArgumentException("Select an existing account without factory-wide authority.");
         }

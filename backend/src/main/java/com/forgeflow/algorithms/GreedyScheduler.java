@@ -32,14 +32,16 @@ public final class GreedyScheduler implements SchedulingStrategy {
         long operations=0;
         for (int index=0;index<jobs.size();index++) {
             var job=jobs.get(index);
-            var eligibleEmployees=employees.stream().filter(e->e.skill().equals(job.skill())).toList();
+            var eligibleEmployees=employees.stream().filter(e->e.skills().contains(job.skill())).toList();
             var eligibleMachines=machines.stream().filter(m->m.skill().equals(job.skill())).toList();
             if (eligibleEmployees.isEmpty()) { unscheduled.add(new Unscheduled(job.workOrder(),"No available employee with the required skill and department.")); continue; }
             if (eligibleMachines.isEmpty()) { unscheduled.add(new Unscheduled(job.workOrder(),"No available compatible machine.")); continue; }
             Placement best=null; Instant bestInstant=null;
             for (var employee:eligibleEmployees) for (var machine:eligibleMachines) {
                 var shift=new AvailabilityRules.Shift(employee.shiftStart(),employee.shiftEnd(),employee.breaks());
-                for (var window:rules.windows(shift,input.holidays(),input.zone(),from,until)) {
+                var unavailable = new java.util.HashSet<>(input.holidays());
+                unavailable.addAll(employee.leave());
+                for (var window:rules.windows(shift,unavailable,input.zone(),from,until)) {
                     Instant candidate=window.start();
                     while (!candidate.plusSeconds(job.durationSeconds()).isAfter(window.end())) {
                         if (++operations>MAX_OPERATIONS || Thread.currentThread().isInterrupted()) return limited(jobs,index,assigned,unscheduled);
@@ -64,7 +66,7 @@ public final class GreedyScheduler implements SchedulingStrategy {
                     }
                 }
             }
-            if (best==null) unscheduled.add(new Unscheduled(job.workOrder(),"No slot fits the shift, breaks, holidays and resource commitments."));
+            if (best==null) unscheduled.add(new Unscheduled(job.workOrder(),"No slot fits the shift, breaks, leave, holidays and resource commitments."));
             else { assigned.add(best); reservations.add(new Reservation(best.employeeId(),best.machineId(),bestInstant,bestInstant.plusSeconds(job.durationSeconds()))); }
         }
         return new Result(List.copyOf(assigned),List.copyOf(unscheduled),false);

@@ -74,6 +74,32 @@ class FactoryJourneyTest {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void approvedRemnantThresholdSurvivesLaterConfigurationChanges() throws Exception {
+        jdbc.update("""
+            INSERT INTO factory_profile_revisions (name,address,currency,operating_status,remnant_min_mm,effective_epoch,actor)
+            VALUES ('Fictional Works','Test address','INR','ACTIVE',500,1,'test')
+            """);
+        long order = order("THRESHOLD", 2800, 2);
+        long stock = field(send("inventory", "/stock", receipt("THRESHOLD", 1)), "firstStockId");
+        long plan = plan(List.of(order));
+        send("manager", "/plans/" + plan + "/approve", Map.of()).andExpect(status().isOk());
+        send("manager", "/plans/" + plan + "/publish", Map.of()).andExpect(status().isOk());
+        jdbc.update("""
+            INSERT INTO factory_profile_revisions (name,address,currency,operating_status,remnant_min_mm,effective_epoch,actor)
+            VALUES ('Fictional Works','Test address','INR','ACTIVE',100,2,'test')
+            """);
+        long job = field(send("manager", "/plans/" + plan + "/assign", schedule("15:00", "16:00"))
+            .andExpect(status().isCreated()), "id");
+        send("worker", "/jobs/" + job + "/transition/start", Map.of()).andExpect(status().isOk());
+        send("worker", "/jobs/" + job + "/transition/complete", Map.of()).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT length_mm FROM cutting_scrap WHERE stock_id=?", Integer.class, stock)).isEqualTo(394);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM stock_units WHERE parent_id=?", Integer.class, stock)).isZero();
+        assertThat(jdbc.queryForObject("SELECT actual_material_cost FROM plan_orders WHERE plan_id=?", BigDecimal.class, plan))
+            .isEqualByComparingTo("600.00");
+    }
+
+    @Test
     void concurrentProposalsCompeteForOneUnitAndCancellationReleasesIt() throws Exception {
         long a = order("RACE", 3000, 1);
         long b = order("RACE", 3000, 1);

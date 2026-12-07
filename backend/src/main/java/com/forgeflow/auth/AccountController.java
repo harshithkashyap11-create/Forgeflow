@@ -25,6 +25,19 @@ class AccountController {
         return Map.of("username", username);
     }
 
+    @GetMapping("/responsibilities")
+    List<Map<String, Object>> responsibilities(Principal actor) {
+        return accounts.responsibilities(actor.getName());
+    }
+
+    record Responsibilities(List<String> responsibilities) {}
+
+    @PutMapping("/{username}/responsibilities")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void assignResponsibilities(Principal actor, @PathVariable String username, @RequestBody Responsibilities input) {
+        accounts.updateResponsibilities(actor.getName(), username, input.responsibilities());
+    }
+
     record AccountState(boolean enabled) {}
 
     @PutMapping("/{username}")

@@ -7,7 +7,6 @@ import com.forgeflow.assignments.AssignmentService;
 import com.forgeflow.factorytime.FactoryTime;
 import com.forgeflow.factorytime.FactoryCalendar;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,19 +29,17 @@ class ScheduleProposalService {
     Draft generate(String username, Request request) {
         var actor = store.access.actor(username);
         actor.require(actor.cutting());
-        if (request == null || request.start() == null || request.end() == null || request.durationSeconds() < 1 || request.durationSeconds() > 86400)
-            throw new IllegalArgumentException("Choose a planning window and a duration of 1–86400 seconds.");
+        if (request == null || request.start() == null || request.end() == null || request.durationSeconds() < 0 || request.durationSeconds() > 86400)
+            throw new IllegalArgumentException("Choose a planning window and a duration of up to 86400 seconds.");
         long version = store.lock.version();
+        long duration = request.durationSeconds() == 0
+            ? store.profile.operatingContext().defaultOperationMinutes() * 60L : request.durationSeconds();
         var jobs = store.jdbc.query("""
             SELECT w.code,w.required_skill FROM work_orders w JOIN factory_plans p ON p.work_order=w.code
             WHERE p.status='PUBLISHED' AND w.material_ready=1 AND NOT EXISTS
             (SELECT 1 FROM assignments a WHERE a.work_order=w.code AND a.status NOT IN ('CANCELLED','REPLACED')) ORDER BY w.code
-            """, (r,n) -> new SchedulingStrategy.Job(r.getString(1),r.getString(2),request.durationSeconds()));
-        var employees = store.jdbc.query("""
-            SELECT e.id,e.skill,e.shift_start,e.shift_end FROM employees e WHERE e.department='Cutting'
-            AND NOT EXISTS (SELECT 1 FROM resource_disruptions d WHERE d.kind='EMPLOYEE' AND d.resource_id=e.id)
-            ORDER BY e.id
-            """, (r,n) -> new SchedulingStrategy.Employee(r.getLong(1),r.getString(2),LocalTime.parse(r.getString(3)),LocalTime.parse(r.getString(4)),calendar.breaks(r.getString(3),r.getString(4))));
+            """, (r,n) -> new SchedulingStrategy.Job(r.getString(1),r.getString(2),duration));
+        var employees = store.cuttingEmployees(calendar, request.start(), request.end());
         var machines = store.jdbc.query("""
             SELECT m.id,m.skill FROM machines m WHERE m.active=1 AND NOT EXISTS
             (SELECT 1 FROM resource_disruptions d WHERE d.kind='MACHINE' AND d.resource_id=m.id) ORDER BY m.id

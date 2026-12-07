@@ -14,8 +14,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
-import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
 
 import static org.springframework.http.HttpStatus.UNAUTHORIZED;
 
@@ -23,20 +24,29 @@ import static org.springframework.http.HttpStatus.UNAUTHORIZED;
 class SecurityConfig {
     @Bean
     @org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
-    SecurityFilterChain securityFilterChain(HttpSecurity http) {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, JdbcTemplate jdbc) {
         var csrfTokens = new CookieCsrfTokenRepository();
         csrfTokens.setHeaderName("X-CSRF-TOKEN");
         csrfTokens.setCookieCustomizer(cookie -> cookie.sameSite("Strict"));
         var unauthorized = new HttpStatusEntryPoint(UNAUTHORIZED);
 
+        var browserSessions = new BrowserSessionGuard(jdbc);
+        var rotateCsrf = new CsrfAuthenticationStrategy(csrfTokens);
         return http
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 .requestCache(cache -> cache.disable())
-                .logout(logout -> logout.disable())
-                // Each Basic request authenticates independently. Keep its browser CSRF token
-                // across those requests while continuing to require it for unsafe methods.
+                .logout(logout -> logout.logoutUrl("/api/v1/session/logout")
+                        .deleteCookies("JSESSIONID")
+                        .logoutSuccessHandler((request, response, auth) -> response.setStatus(HttpServletResponse.SC_NO_CONTENT)))
                 .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens)
-                        .sessionAuthenticationStrategy(new NullAuthenticatedSessionStrategy()))
+                        .sessionAuthenticationStrategy((auth, request, response) -> {
+                            if (request.getRequestURI().equals(request.getContextPath() + "/api/v1/session/login"))
+                                rotateCsrf.onAuthentication(auth, request, response);
+                        }))
+                .formLogin(form -> form.loginPage("/").loginProcessingUrl("/api/v1/session/login")
+                        .successHandler((request, response, auth) -> browserSessions.signedIn(request, response, auth.getName()))
+                        .failureHandler((request, response, failure) -> response.setStatus(HttpServletResponse.SC_UNAUTHORIZED)))
+                .addFilterAfter(browserSessions, BasicAuthenticationFilter.class)
                 .httpBasic(basic -> basic.authenticationEntryPoint(unauthorized))
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(unauthorized)
@@ -49,7 +59,7 @@ class SecurityConfig {
                         }))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/", "/index.html", "/assets/**", "/favicon.svg", "/api/v1/health").permitAll()
+                        .requestMatchers("/", "/index.html", "/assets/**", "/favicon.svg", "/api/v1/health", "/api/v1/session/csrf").permitAll()
                         .requestMatchers("/api/v1/workforce", "/api/v1/workforce/**").hasRole("MANAGER")
                         .requestMatchers("/api/v1/assignments", "/api/v1/assignments/**",
                                 "/api/v1/cutting-plans/**").hasAnyRole("MANAGER", "SUPERVISOR")

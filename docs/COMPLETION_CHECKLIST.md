@@ -4,16 +4,16 @@ Status starts from the faculty specification sections 3–61, the external exami
 
 | ID | Status | Existing behavior and open acceptance work |
 | --- | --- | --- |
-| M01 | Partial | Catalogs, shifts, breaks and holidays exist. Add factory profile, guided setup, policy limits, effective dates, cost snapshots and commitment impact checks. |
-| M02 | Partial | Database accounts, BCrypt, resource and department checks exist. Add revocable sessions, multiple compatible roles, granular permissions, Finance and Quality workspaces and access auditing. |
-| M03 | Partial | Employees, machines, one qualification and one shift are configurable. Add qualifications, dated leave, capacity, workload and work-history views with protection for commitments. |
+| M01 | Partial | Versioned factory profile, readiness checks, hold for new work, base currency, factory rate snapshots, remnant minimum, quote limit and scheduling defaults are connected. Resource-specific rates and full operating calendar policy remain. |
+| M02 | Partial | Browser sessions expire and revoke. Multiple department-checked specialist grants, audit, Finance and Quality actions are connected. The full configurable permission catalogue remains open. |
+| M03 | Partial | Multiple qualifications, dated leave, workload and latest work history are connected. Leave and qualification edits protect commitments. Multiple machine capabilities and shift coverage profiles remain open. |
 | M04 | Missing | Add versioned products and multi-component BOMs with immutable order snapshots, derived quantities and validated acyclic routes. |
 | M05 | Partial | Enquiry, quote and internal approval exist. Add calculated assumptions, validity, deadline, revision and reapproval, customer acceptance, confirmation revalidation and controlled closure and cancellation. |
 | M06 | Missing | Add stock and capacity feasibility, deadline and contribution checks, reasoned decisions and audited human approval. Verify handwritten 0/1 knapsack against exhaustive small instances and run selected orders through actual feasibility engines. |
 | M07 | Missing | Add suppliers, dimension-aware shortages, purchase requests and limits, purchase orders and partial accepted/rejected receipts tied to lines. |
 | M08 | Partial | Physical units, reservations, movements and returns exist. Receipt replay is verified in H2, Oracle and Chromium. Add grade/profile/location, filtering, issue, quarantine, scrap and audited adjustment workflows. |
 | M09 | Partial | Cross-order kerf-aware finite greedy planning exists. Add independently validated packing, bounded finite exact fallback, explicit search status and the two-bar regression. |
-| M10 | Partial | Remnants retain parent and residual value. Add versioned threshold, measured yield and scrap, and transactionally reconcile length and cost by order, remnant and loss. |
+| M10 | Partial | Remnants retain parent and residual value. Frozen thresholds classify planned tails as reusable or scrap and record related value. Measured yield and reconciliation remain. |
 | M11 | Partial | Scoped cutting schedule preview and publication exist. Add routed dependent work, durations, readiness, deadlines, explanatory timeline and durable proposals. |
 | M12 | Partial | Shared lock, time and resource conflicts, slot suggestions and override audit exist. Add resource alternatives, verify protected assignments and exercise independent Oracle races. |
 | M13 | Partial | Worker instructions and start/pause/resume/complete exist. Clock conversion, migration rollback and elapsed time through the DST gap and fold pass H2 regression tests. Add retry-safe measured progress, issue routing and supervisor review. |
@@ -38,7 +38,7 @@ Status starts from the faculty specification sections 3–61, the external exami
 | FF-AUDIT-006 | Partial | Measured material reconciliation and production cost. |
 | FF-AUDIT-007 | Partial | Only accepted balance dispatches, including concurrent partial shipments. |
 | FF-AUDIT-008 | Partial | Invoices, receivables, rate snapshots and period results reconcile. |
-| FF-AUDIT-009 | Partial | Server expiry/revocation and role/resource scope tests. |
+| FF-AUDIT-009 | Partial | Browser login, logout and account/grant revocation are verified. Full faculty role and resource boundary verification remains. |
 | FF-AUDIT-010 | Partial | Bound broad queries and measure representative workload and Oracle plans. |
 | FF-AUDIT-011 | Partial | Reproducible startup and current migration/calendar documentation. |
 | FF-AUDIT-012 | Partial | Deadline and dependency impact, integrated scenarios and aggregate KPIs. |

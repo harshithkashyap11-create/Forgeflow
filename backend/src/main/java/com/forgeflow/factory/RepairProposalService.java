@@ -8,7 +8,6 @@ import com.forgeflow.factorytime.FactoryTime;
 import com.forgeflow.factorytime.FactoryCalendar;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,10 +73,7 @@ class RepairProposalService {
             }
         }
         var affectedIds=affected.stream().map(Job::id).collect(Collectors.toSet());
-        var employees=store.jdbc.query("""
-            SELECT e.id,e.skill,e.shift_start,e.shift_end FROM employees e WHERE e.department='Cutting'
-            AND NOT EXISTS (SELECT 1 FROM resource_disruptions d WHERE d.kind='EMPLOYEE' AND d.resource_id=e.id) ORDER BY e.id
-            """,(r,n)->new SchedulingStrategy.Employee(r.getLong(1),r.getString(2),LocalTime.parse(r.getString(3)),LocalTime.parse(r.getString(4)),calendar.breaks(r.getString(3),r.getString(4))));
+        var employees = store.cuttingEmployees(calendar, req.start(), req.end());
         var machines=store.jdbc.query("""
             SELECT m.id,m.skill FROM machines m WHERE m.active=1 AND NOT EXISTS
             (SELECT 1 FROM resource_disruptions d WHERE d.kind='MACHINE' AND d.resource_id=m.id) ORDER BY m.id

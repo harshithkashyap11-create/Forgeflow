@@ -23,3 +23,12 @@ The server derives employee identity and department from the enabled database ac
 Cutting can see order production details and compatible shared stock without commercial prices. Dispatch can see customer and quality status for shipping. Cross-department machine conflicts expose only resource unavailability and the next free time when available. The first manager is bootstrapped by an Oracle schema operator. Ordinary account administration cannot grant factory authority or disable that manager.
 
 Schedule previews and publication, and repair previews and approval, require Cutting supervisor/department-manager authority or factory-manager authority. The server rechecks authority at publication. The read-only scheduling scenario is also available to executives. Neither a repair nor a priority override bypasses skill, shift, disruption or overlap validation. Existing manual overrides remain factory-manager only.
+## Browser sessions
+
+The browser signs in through Spring Security and keeps the server-issued session cookie. The cookie is HttpOnly and SameSite Strict. The Oracle profile marks it Secure by default. Login, logout and other writes require a CSRF token. Sessions expire after 30 minutes of inactivity by default and after eight hours even with activity. Logging out invalidates the server-side session. Disabling an account advances its session generation, so re-enabling the account requires a new sign-in.
+
+For cookie-based clients, read the CSRF token at `GET /api/v1/session/csrf`, submit `username` and `password` as form data to `POST /api/v1/session/login`, then read the new token at `GET /api/v1/session`. Use `X-CSRF-TOKEN` for writes and `POST /api/v1/session/logout` to terminate the session. Existing HTTP Basic API clients continue to authenticate each request with account credentials. Account disabling applies to both paths.
+
+## Departmental responsibilities
+
+Factory administrators can grant multiple compatible responsibilities to an ordinary account. Finance clerks can record and review payments and expenses. Finance managers can also reverse them. Quality inspectors can record shop-floor inspections without access to prices or payment records. A Sales manager can approve quotes up to the currently configured limit. Factory management and executives retain their existing approval authority. Moving an employee outside the department removes effective access granted by that department. Changing responsibilities revokes existing browser sessions and records the old and new grants in the audit trail.

@@ -5,8 +5,8 @@ SET SERVEROUTPUT ON
 DECLARE
   n NUMBER;
 BEGIN
-  SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 9;
-  IF n <> 9 THEN RAISE_APPLICATION_ERROR(-20101, 'Expected schema versions 1 through 9'); END IF;
+  SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 14;
+  IF n <> 14 THEN RAISE_APPLICATION_ERROR(-20101, 'Expected schema versions 1 through 14'); END IF;
   SELECT COUNT(*) INTO n FROM stock_returns r JOIN stock_units s ON s.id=r.stock_id
     WHERE s.status <> 'AVAILABLE' OR s.parent_id IS NOT NULL;
   IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20102, 'A returned unit is not an available original receipt'); END IF;
@@ -34,6 +34,13 @@ BEGIN
   IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20127, 'Consumed plan lengths do not reconcile'); END IF;
   SELECT COUNT(*) INTO n FROM stock_units s WHERE (SELECT COUNT(*) FROM stock_units child WHERE child.parent_id=s.id)>1;
   IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20128, 'A stock unit has duplicate remnants'); END IF;
+  SELECT COUNT(*) INTO n FROM plan_bars b JOIN factory_plans p ON p.id=b.plan_id
+    LEFT JOIN stock_units child ON child.parent_id=b.stock_id
+    LEFT JOIN cutting_scrap scrap ON scrap.plan_id=b.plan_id AND scrap.stock_id=b.stock_id
+    WHERE p.status='CONSUMED' AND
+      (b.remnant_mm <> COALESCE(child.length_mm,0)+COALESCE(scrap.length_mm,0)
+       OR (child.id IS NOT NULL AND scrap.stock_id IS NOT NULL));
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20129, 'Reusable and scrap tails do not reconcile'); END IF;
   DBMS_OUTPUT.PUT_LINE('Schema, stock movements, lengths, material values, returns and financial reversals passed these checks.');
 END;
 /
