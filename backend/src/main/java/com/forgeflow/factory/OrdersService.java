@@ -1,0 +1,133 @@
+package com.forgeflow.factory;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import static com.forgeflow.factory.FactoryRecords.*;
+import static com.forgeflow.factory.FactoryStore.*;
+
+@Service
+class OrdersService {
+    private static final BigDecimal ACTIVE_HOUR_RATE = new BigDecimal("600.00");
+    private final FactoryStore store;
+
+    OrdersService(FactoryStore store) { this.store = store; }
+
+    @Transactional
+    public Map<String, Long> enquire(String username, Enquiry input) {
+        String customer = text(input.customer(), 100, "a customer name");
+        String material = material(input.material());
+        if (input.lengthMm() < 1 || input.lengthMm() > 1_000_000 || input.quantity() < 1 || input.quantity() > 2000) {
+            throw new IllegalArgumentException("Enter a piece length of 1–1,000,000 mm and quantity of 1–2,000.");
+        }
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.operations("Sales"));
+        long id = store.nextOrder();
+        store.jdbc.update("INSERT INTO factory_orders (id, customer, material, length_mm, quantity, status) VALUES (?,?,?,?,?,'ENQUIRY')",
+            id, customer, material, input.lengthMm(), input.quantity());
+        store.audit(username, "ENQUIRY_CREATED", "Order " + id, null);
+        store.lock.incrementVersion();
+        return Map.of("id", id);
+    }
+
+    @Transactional
+    public void quote(String username, long id, Quote input) {
+        var price = money(input.sellingPrice());
+        var estimate = money(input.estimatedCost());
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.operations("Sales"));
+        var order = store.order(id);
+        state("ENQUIRY".equals(order.status()) || "QUOTED".equals(order.status()), "Only enquiries or open quotes can be quoted.");
+        store.jdbc.update("UPDATE factory_orders SET status='QUOTED', selling_price=?, quoted_cost=? WHERE id=?", price, estimate, id);
+        store.audit(username, "QUOTE_RECORDED", "Order " + id, "Selling price INR " + price + ", estimated cost INR " + estimate);
+        store.lock.incrementVersion();
+    }
+
+    @Transactional
+    public void approve(String username, long id) {
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.manager() || actor.executive());
+        state("QUOTED".equals(store.order(id).status()), "Record a quote before approving the order.");
+        change(username, id, "APPROVED", null);
+    }
+
+    @Transactional
+    public void inspect(String username, long id, Inspection input) {
+        String notes = text(input.notes(), 250, "inspection notes");
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.cutting());
+        var order = store.order(id);
+        state("PRODUCED".equals(order.status()), "Only completed production can be inspected.");
+        if (input.acceptedQuantity() < 0 || input.acceptedQuantity() > order.quantity()) {
+            throw new IllegalArgumentException("Accepted quantity must be within the order quantity.");
+        }
+        store.jdbc.update("""
+            INSERT INTO quality_inspections (order_id,accepted_quantity,notes,inspector,recorded_at) VALUES (?,?,?,?,?)
+            """, id, input.acceptedQuantity(), notes, username, store.now());
+        change(username, id, input.acceptedQuantity() == order.quantity() ? "PASSED" : "REJECTED",
+            input.acceptedQuantity() + " of " + order.quantity() + " pieces accepted");
+    }
+
+    @Transactional
+    public void dispatch(String username, long id, Dispatch input) {
+        String reference = text(input.reference(), 100, "a dispatch reference");
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.operations("Dispatch"));
+        state("PASSED".equals(store.order(id).status()), "Dispatch requires an accepted inspection for the full order.");
+        store.jdbc.update("UPDATE factory_orders SET dispatch_ref=? WHERE id=?", reference, id);
+        change(username, id, "DISPATCHED", reference);
+    }
+
+    @Transactional(readOnly = true)
+    public Cost cost(String username, long id) {
+        var actor = store.access.actor(username);
+        actor.require(actor.manager() || actor.executive());
+        var order = store.order(id);
+        long finished = (long) order.lengthMm() * order.quantity();
+        var results = store.jdbc.query("""
+            SELECT po.actual_material_cost, p.kerf_mm, p.status,
+                (SELECT SUM(1.0 * b.remnant_mm * c.quantity /
+                    (SELECT SUM(1.0 * c2.quantity) FROM plan_cuts c2 WHERE c2.plan_id=c.plan_id AND c2.stock_id=c.stock_id))
+                 FROM plan_cuts c JOIN plan_bars b ON b.plan_id=c.plan_id AND b.stock_id=c.stock_id
+                 WHERE c.plan_id=p.id AND c.order_id=po.order_id) AS remnant_share,
+                (SELECT SUM(r.active_seconds) FROM assignments a JOIN production_runs r ON r.assignment_id=a.id
+                 WHERE a.work_order=p.work_order AND a.status='COMPLETED') AS seconds,
+                (SELECT SUM(1.0 * o.length_mm * o.quantity) FROM plan_orders all_orders
+                 JOIN factory_orders o ON o.id=all_orders.order_id WHERE all_orders.plan_id=p.id) AS batch_length
+            FROM plan_orders po JOIN factory_plans p ON p.id=po.plan_id
+            WHERE po.order_id=? AND p.status IN ('APPROVED','PUBLISHED','CONSUMED')
+            """, (r, i) -> {
+                BigDecimal material = r.getBigDecimal(1);
+                long kerf = (long) order.quantity() * r.getInt(2);
+                BigDecimal share = r.getBigDecimal(4);
+                long inputShare = finished + kerf + share.setScale(0, RoundingMode.HALF_UP).longValueExact();
+                var seconds = r.getBigDecimal(5);
+                Long active = seconds == null ? null : seconds.multiply(BigDecimal.valueOf(finished))
+                    .divide(r.getBigDecimal(6), 0, RoundingMode.HALF_UP).longValueExact();
+                BigDecimal conversion = active == null ? null : ACTIVE_HOUR_RATE.multiply(BigDecimal.valueOf(active))
+                    .divide(BigDecimal.valueOf(3600), 2, RoundingMode.HALF_UP);
+                BigDecimal direct = conversion == null || material == null ? null : material.add(conversion);
+                BigDecimal contribution = direct == null || !"DISPATCHED".equals(order.status()) ? null
+                    : order.sellingPrice().subtract(direct);
+                return new Cost("INR", order.sellingPrice(), order.quotedCost(), material, conversion, direct,
+                    contribution, active, finished, inputShare, material == null ? null : finished + kerf,
+                    material == null ? null : kerf);
+            }, id);
+        return results.isEmpty() ? new Cost("INR", order.sellingPrice(), order.quotedCost(), null, null,
+            null, null, null, finished, null, null, null) : results.getFirst();
+    }
+
+    private void change(String username, long id, String status, String detail) {
+        store.jdbc.update("UPDATE factory_orders SET status=? WHERE id=?", status, id);
+        store.audit(username, "ORDER_" + status, "Order " + id, detail);
+        store.lock.incrementVersion();
+    }
+}

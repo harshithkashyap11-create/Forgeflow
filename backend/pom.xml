@@ -61,6 +61,11 @@
                 <filtering>true</filtering>
             </resource>
             <resource>
+                <directory>../database/migrations</directory>
+                <targetPath>db/migrations</targetPath>
+                <includes><include>V00*.sql</include></includes>
+            </resource>
+            <resource>
                 <directory>../frontend/dist</directory>
                 <targetPath>static</targetPath>
             </resource>

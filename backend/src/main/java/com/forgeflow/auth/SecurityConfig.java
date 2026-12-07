@@ -1,5 +1,6 @@
 package com.forgeflow.auth;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,6 +22,7 @@ import static org.springframework.http.HttpStatus.UNAUTHORIZED;
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
     SecurityFilterChain securityFilterChain(HttpSecurity http) {
         var csrfTokens = new CookieCsrfTokenRepository();
         csrfTokens.setHeaderName("X-CSRF-TOKEN");
@@ -46,6 +48,7 @@ class SecurityConfig {
                                     """);
                         }))
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/", "/index.html", "/assets/**", "/favicon.svg", "/api/v1/health").permitAll()
                         .requestMatchers("/api/v1/workforce", "/api/v1/workforce/**").hasRole("MANAGER")
                         .requestMatchers("/api/v1/assignments", "/api/v1/assignments/**",

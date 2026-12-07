@@ -1,13 +1,14 @@
 # ForgeFlow roadmap
 
-The current prototype combines the project foundation with the first cutting and transactional assignment demonstrations. The application uses a fictional Cutting department and five seeded work orders.
+| Week | Delivered scope | Remaining limits |
+| --- | --- | --- |
+| 6 · Factory journey | Enquiry, quote, approval, receipt, cutting proposal, reservation, publication, assignment, execution, quality, dispatch and cost summary. Managers can configure employees and machines, add catalog entries, and provision or disable accounts. Oracle install and upgrade scripts are versioned. | Same-day shifts, one skill per resource and a single manufacturing department. Catalog entries are additive and workforce changes are guarded individually. |
+| 7 · Inventory and cutting | Traceable, individually received stock units, cross-order compatible demand, two Java packing heuristics, guarded reservations, movement history, reusable remnants and reconciled consumption. A plan can be cancelled before work starts. | Each order has one piece specification. Rework and arbitrary changes to a started batch are out of scope. Both packing strategies are heuristics. |
+| 8 · Execution and disruptions | Published plans, qualified assignments, overlap suggestions, start/pause/resume/complete, inspections and full order dispatch. Planners can report outages and explicitly reassign unstarted work. Manager priority overrides are auditable and still obey availability. | Repair is a manual decision informed by the conflict message. Started work can pause and resume on its original resources after clearance. Failed inspection blocks dispatch. Split shipments and rework are not implemented. |
+| 9 · Costing, scenarios and demo | Fixed-precision INR quotes, recorded material cost, conversion cost based on recorded active time, and modeled contribution at dispatch. A read-only stock scenario compares the baseline or a saved plan against a hypothetical stock withdrawal. The faculty guide covers the complete flow and rejected quality. | Contribution excludes tax, overhead, freight, cash receipts and accounting. Simulation models material availability only. It does not estimate changes to factory capacity or financial statements. |
 
-| Milestone | Scope |
-| --- | --- |
-| Workforce and factory setup | Employee and machine creation/editing exists; independent departments, skills, shifts and persistent accounts remain outstanding. |
-| Sales and procurement | Connect quotations, approved orders, purchasing and material receipts. |
-| Inventory and optimisation | Add traceable reservations, remnant tracking, and compare cutting strategies. |
-| Production and repair | Add plan publication, explicit reassignment, priority approvals and disruption repair. |
-| Execution and delivery | Add work status changes, quality inspections and dispatch. |
-| Finance and simulation | Reconcile costs and profitability and run read-only factory scenarios. |
-| Release | Verify the complete order-to-profit journey and benchmark decision engines. |
+The specification's broader roadmap includes procurement approvals, multiple manufacturing operations, automatic schedule repair, detailed accounting and exact-search algorithms. These remain beyond the Week 6–9 working scope.
+
+### Current partial exact-search work
+
+Bounded exact cutting comparison is available in the cutting planner; it does not solve finite or mixed stock. Production provides versioned schedule and disruption-repair previews and explicit publication. The scenario tab supports the same repair calculation without live writes. These are restricted single-day heuristics; see [scheduling notes](docs/algorithms/SCHEDULING.md). Future work includes per-job duration estimates, multi-day/dependency scheduling, persistent drafts and broader disruption propagation.

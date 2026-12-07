@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 
+import FactoryWorkspace from "./FactoryWorkspace.jsx";
+import FactoryAdministration from "./FactoryAdministration.jsx";
+
 const API = "/api/v1";
 const formatDate = (value) =>
   value
@@ -39,7 +42,7 @@ function App() {
   const [loginError, setLoginError] = useState("");
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState("assignments");
-  const canPlan = auth?.role === "MANAGER" || auth?.role === "SUPERVISOR";
+  const canPlan = auth?.canPlan;
   async function signIn(username, password) {
     setBusy(true);
     setLoginError("");
@@ -60,7 +63,7 @@ function App() {
             : "Could not start a session. Check that the server is running.",
         );
       const session = await response.json();
-      setPage("assignments");
+      setPage("factory");
       setAuth({ ...session, authorization: `Basic ${encoded}` });
     } catch (error) {
       setLoginError(error.message || "Could not connect to the server.");
@@ -107,9 +110,11 @@ function App() {
     <div className="shell">
       <aside className="sidebar">
         <Mark />
-        {canPlan && <div className="sidebar-label">WORKSPACE</div>}
-        {canPlan && (
+        <div className="sidebar-label">WORKSPACE</div>
           <nav aria-label="Main navigation">
+            <button className={page === "factory" ? "nav-item active" : "nav-item"}
+              aria-current={page === "factory" ? "page" : undefined} onClick={() => setPage("factory")}>Factory journey</button>
+            {canPlan && <>
             <button
               className={
                 page === "assignments" ? "nav-item active" : "nav-item"
@@ -130,9 +135,9 @@ function App() {
               <span>Cutting planner</span>
               <span className="nav-arrow">↗</span>
             </button>
-            {auth.role === "MANAGER" && <button className={page === "workforce" ? "nav-item active" : "nav-item"} onClick={() => setPage("workforce")}>Factory setup</button>}
+            </>}
+            {auth.factoryManager && <button className={page === "workforce" ? "nav-item active" : "nav-item"} onClick={() => setPage("workforce")}>Factory setup</button>}
           </nav>
-        )}
         <div className="sidebar-bottom">
           <div className="factory-status">
             <span className="status-dot" /> SINGLE FACTORY
@@ -155,25 +160,15 @@ function App() {
         <header className="topbar">
           <span>
             FORGEFLOW <span className="slash">/</span>{" "}
-            {!canPlan
-              ? "ACCOUNT"
-              : page === "assignments"
-                ? "ASSIGNMENTS"
-                : "CUTTING PLANNER"}
+            {{factory: "FACTORY JOURNEY", workforce: "FACTORY SETUP", assignments: "ASSIGNMENTS", cutting: "CUTTING PLANNER"}[page]}
           </span>
           <span className="top-right">
             <span className="status-dot" /> PRODUCTION PLANNING
           </span>
         </header>
-        {!canPlan ? (
-          <div className="content">
-            <h1>Planning access</h1>
-            <p>
-              Assignments and cutting plans are available to managers and
-              supervisors.
-            </p>
-          </div>
-        ) : page === "workforce" && auth.role === "MANAGER" ? (
+        {page === "factory" ? (
+          <FactoryWorkspace auth={auth} request={request} />
+        ) : page === "workforce" && auth.factoryManager ? (
           <Workforce request={request} />
         ) : page === "assignments" ? (
           <Assignments request={request} />
@@ -239,7 +234,7 @@ function Login({ signIn, error, busy }) {
             </div>
           )}
           <button className="btn primary-btn w-100" disabled={busy}>
-            {busy ? "Signing in…" : "Sign in"} <span>→</span>
+            {busy ? "Signing in…" : "Sign in"} <span aria-hidden="true">→</span>
           </button>
           <button
             type="button"
@@ -656,8 +651,10 @@ function Cutting({ request }) {
     { id: 2, orderReference: "ORD-1042", lengthMm: "2500", quantity: "3" },
   ]);
   const [result, setResult] = useState(null);
+  const [comparison, setComparison] = useState(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  useEffect(() => { setComparison(null); }, [stock, kerf, rows]);
   function change(id, key, value) {
     setRows(rows.map((r) => (r.id === id ? { ...r, [key]: value } : r)));
     setResult(null);
@@ -668,8 +665,10 @@ function Cutting({ request }) {
     setPending(true);
     setError("");
     setResult(null);
+    setComparison(null);
     try {
-      const data = await request("/cutting-plans/generate", {
+      const compare = e.nativeEvent.submitter?.value === "compare";
+      const data = await request(compare ? "/cutting-plans/compare" : "/cutting-plans/generate", {
         method: "POST",
         body: JSON.stringify({
           stockLengthMm: Number(stock),
@@ -681,7 +680,8 @@ function Cutting({ request }) {
           })),
         }),
       });
-      setResult(data);
+      setResult(compare ? data.exact.plan : data);
+      if (compare) setComparison(data);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -859,6 +859,9 @@ function Cutting({ request }) {
             <button className="btn primary-btn w-100" disabled={pending}>
               {pending ? "Generating…" : "Generate cutting plan"} <span>→</span>
             </button>
+            <button className="btn secondary-btn w-100" name="action" value="compare" disabled={pending}>
+              Compare exact and heuristic methods (up to 20 pieces)
+            </button>
           </form>
         </section>
         <section className="cut-output" aria-labelledby="output-heading">
@@ -878,6 +881,11 @@ function Cutting({ request }) {
           </div>
           {result ? (
             <>
+              {comparison && <div className="notice info-note" role="status">
+                <p>Identical unlimited bars; one kerf per piece. This comparison does not reserve stock.</p>
+                <p>First fit: {comparison.firstFit.barsUsed} bars · Best fit: {comparison.bestFit.barsUsed} bars · Exact search: {comparison.exact.plan.barsUsed} bars.</p>
+                <p>{comparison.exact.optimal ? "Optimality proved" : "Incomplete search: feasible result only"} · Lower bound {comparison.exact.lowerBound} bars · {comparison.exact.nodes} search nodes.</p>
+              </div>}
               <div className="metrics">
                 <div>
                   <span>STOCK BARS</span>
@@ -999,6 +1007,7 @@ function Cutting({ request }) {
 
 function Workforce({ request }) {
   const [data, setData] = useState({ employees: [], machines: [] });
+  const [catalog, setCatalog] = useState({ departments: [], skills: [], shifts: [] });
   const [employeeId, setEmployeeId] = useState(null);
   const [machineId, setMachineId] = useState(null);
   const [employee, setEmployee] = useState({ name: "", department: "Cutting", skill: "CUTTING", shiftStart: "09:00", shiftEnd: "18:00" });
@@ -1027,10 +1036,27 @@ function Workforce({ request }) {
     <div className="assignment-layout">
       <section className="form-panel"><h2>{employeeId == null ? "Add employee" : "Edit employee"}</h2>
         <form onSubmit={event => save(event, "employees", employee)}>
-          {Object.entries(employee).map(([key, value]) => <div className="field" key={key}>
-            <label htmlFor={"employee-" + key}>{({name:"Name",department:"Department",skill:"Skill",shiftStart:"Shift start",shiftEnd:"Shift end"})[key]}</label>
-            <input id={"employee-" + key} className="form-control" type={key.startsWith("shift") ? "time" : "text"} maxLength="100" required value={value} onChange={event => setEmployee({...employee, [key]: event.target.value})}/>
-          </div>)}
+          <div className="field"><label htmlFor="employee-name">Name</label>
+            <input id="employee-name" className="form-control" maxLength="100" required value={employee.name}
+              onChange={(event) => setEmployee({ ...employee, name: event.target.value })} /></div>
+          <div className="field"><label htmlFor="employee-department">Department</label>
+            <select id="employee-department" className="form-select" value={employee.department}
+              onChange={(event) => setEmployee({ ...employee, department: event.target.value })}>
+              {catalog.departments.map((value) => <option key={value}>{value}</option>)}
+            </select></div>
+          <div className="field"><label htmlFor="employee-skill">Skill</label>
+            <select id="employee-skill" className="form-select" value={employee.skill}
+              onChange={(event) => setEmployee({ ...employee, skill: event.target.value })}>
+              {catalog.skills.map((value) => <option key={value}>{value}</option>)}
+            </select></div>
+          <div className="field"><label htmlFor="employee-shift">Shift</label>
+            <select id="employee-shift" className="form-select" value={employee.shiftStart + "-" + employee.shiftEnd}
+              onChange={(event) => {
+                const [shiftStart, shiftEnd] = event.target.value.split("-");
+                setEmployee({ ...employee, shiftStart, shiftEnd });
+              }}>
+              {catalog.shifts.map((row) => <option key={row.NAME} value={row.SHIFT_START + "-" + row.SHIFT_END}>{row.NAME}</option>)}
+            </select></div>
           <button className="btn primary-btn" disabled={pending}>{employeeId == null ? "Add employee" : "Save employee"}</button>
           {employeeId != null && <button type="button" onClick={() => { setEmployeeId(null); setEmployee({ name: "", department: "Cutting", skill: "CUTTING", shiftStart: "09:00", shiftEnd: "18:00" }); }}>Cancel edit</button>}
         </form>
@@ -1040,7 +1066,7 @@ function Workforce({ request }) {
       <section className="form-panel"><h2>{machineId == null ? "Add machine" : "Edit machine"}</h2>
         <form onSubmit={event => save(event, "machines", machine)}>
           <div className="field"><label htmlFor="machine-name">Name</label><input id="machine-name" className="form-control" required maxLength="100" value={machine.name} onChange={event => setMachine({...machine, name:event.target.value})}/></div>
-          <div className="field"><label htmlFor="machine-skill">Skill</label><input id="machine-skill" className="form-control" required maxLength="100" value={machine.skill} onChange={event => setMachine({...machine, skill:event.target.value})}/></div>
+          <div className="field"><label htmlFor="machine-skill">Skill</label><select id="machine-skill" className="form-select" value={machine.skill} onChange={event => setMachine({...machine, skill:event.target.value})}>{catalog.skills.map((value) => <option key={value}>{value}</option>)}</select></div>
           <div className="field"><label><input type="checkbox" checked={machine.active} onChange={event => setMachine({...machine, active:event.target.checked})}/> Active</label></div>
           <button className="btn primary-btn" disabled={pending}>{machineId == null ? "Add machine" : "Save machine"}</button>
           {machineId != null && <button type="button" onClick={() => { setMachineId(null); setMachine({ name: "", skill: "CUTTING", active: true }); }}>Cancel edit</button>}
@@ -1048,6 +1074,7 @@ function Workforce({ request }) {
         <h2>Machines</h2><ul>{data.machines.map(row => <li key={row.ID}>{row.NAME} · {row.SKILL} · {row.ACTIVE ? "Active" : "Inactive"} <button type="button" onClick={() => { setMachineId(row.ID); setMachine({name:row.NAME, skill:row.SKILL, active:Boolean(row.ACTIVE)}); }}>Edit</button></li>)}</ul>
       </section>
     </div>
+    <FactoryAdministration request={request} employees={data.employees} onCatalog={setCatalog} />
   </div>;
 }
 export default App;

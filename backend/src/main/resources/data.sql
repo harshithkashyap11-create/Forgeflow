@@ -9,6 +9,6 @@ INSERT INTO work_orders VALUES ('CUT-1049', 'CUT-1049 · Door sections', 'CUTTIN
 INSERT INTO work_orders VALUES ('CUT-1050', 'CUT-1050 · Brackets', 'CUTTING', 1);
 INSERT INTO work_orders VALUES ('CUT-1051', 'CUT-1051 · Support rails', 'CUTTING', 1);
 INSERT INTO assignments (work_order, employee_id, machine_id, scheduled_start, scheduled_end, status, created_by) VALUES ('CUT-1042', 1, 1, TIMESTAMP '2027-01-12 10:00:00', TIMESTAMP '2027-01-12 12:00:00', 'ASSIGNED', 'seed');
-INSERT INTO employee_accounts VALUES ('manager', 1, '$2b$12$DuyIpFy2NAgxnpVimHD8MOWCIK7xhrpUmRmsp0cq3uA6D6FFETVKm', 'MANAGER', 1);
-INSERT INTO employee_accounts VALUES ('supervisor', 2, '$2b$12$DuyIpFy2NAgxnpVimHD8MOWCIK7xhrpUmRmsp0cq3uA6D6FFETVKm', 'SUPERVISOR', 1);
-INSERT INTO employee_accounts VALUES ('worker', 1, '$2b$12$DuyIpFy2NAgxnpVimHD8MOWCIK7xhrpUmRmsp0cq3uA6D6FFETVKm', 'WORKER', 1);
+INSERT INTO employee_accounts (username, employee_id, password_hash, role, enabled) VALUES ('manager', 1, '$2b$12$DuyIpFy2NAgxnpVimHD8MOWCIK7xhrpUmRmsp0cq3uA6D6FFETVKm', 'MANAGER', 1);
+INSERT INTO employee_accounts (username, employee_id, password_hash, role, enabled) VALUES ('supervisor', 2, '$2b$12$DuyIpFy2NAgxnpVimHD8MOWCIK7xhrpUmRmsp0cq3uA6D6FFETVKm', 'SUPERVISOR', 1);
+INSERT INTO employee_accounts (username, employee_id, password_hash, role, enabled) VALUES ('worker', 1, '$2b$12$DuyIpFy2NAgxnpVimHD8MOWCIK7xhrpUmRmsp0cq3uA6D6FFETVKm', 'WORKER', 1);

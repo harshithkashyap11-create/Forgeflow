@@ -1,0 +1,10 @@
+UPDATE employee_accounts SET factory_scope = 1 WHERE username = 'manager';
+INSERT INTO employees VALUES (11, 'Meera (fictional)', 'Sales', 'CUTTING', '09:00', '18:00');
+INSERT INTO employees VALUES (12, 'Dev (fictional)', 'Inventory', 'CUTTING', '09:00', '18:00');
+INSERT INTO employees VALUES (13, 'Leena (fictional)', 'Dispatch', 'CUTTING', '09:00', '18:00');
+INSERT INTO employees VALUES (14, 'Ira (fictional)', 'Executive', 'CUTTING', '09:00', '18:00');
+INSERT INTO factory_departments VALUES ('Executive');
+INSERT INTO employee_accounts SELECT 'sales', 11, password_hash, 'WORKER', 1, 0 FROM employee_accounts WHERE username = 'worker';
+INSERT INTO employee_accounts SELECT 'inventory', 12, password_hash, 'WORKER', 1, 0 FROM employee_accounts WHERE username = 'worker';
+INSERT INTO employee_accounts SELECT 'dispatch', 13, password_hash, 'WORKER', 1, 0 FROM employee_accounts WHERE username = 'worker';
+INSERT INTO employee_accounts SELECT 'executive', 14, password_hash, 'EXECUTIVE', 1, 0 FROM employee_accounts WHERE username = 'worker';

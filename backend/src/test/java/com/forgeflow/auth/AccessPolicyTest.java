@@ -15,7 +15,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest
+@SpringBootTest(properties = "forgeflow.test.csrf-transport=true")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class AccessPolicyTest {

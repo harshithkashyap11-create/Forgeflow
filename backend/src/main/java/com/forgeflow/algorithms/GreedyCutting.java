@@ -13,6 +13,12 @@ public final class GreedyCutting implements CuttingStrategy {
     private static final int MAX_DEMAND_ROWS = 200;
     private static final int MAX_PIECES = 2_000;
 
+    private final boolean bestFit;
+
+    public GreedyCutting() { this(false); }
+
+    GreedyCutting(boolean bestFit) { this.bestFit = bestFit; }
+
     @Override
     public Plan plan(int stockLengthMm, int kerfMm, List<Demand> demands) {
         if (stockLengthMm < 1 || stockLengthMm > MAX_STOCK_LENGTH_MM
@@ -39,8 +45,9 @@ public final class GreedyCutting implements CuttingStrategy {
         List<OpenBar> openBars = new ArrayList<>();
         for (Piece piece : pieces) {
             int needed = piece.lengthMm() + kerfMm;
-            OpenBar bar = openBars.stream().filter(candidate -> candidate.remaining >= needed)
-                    .findFirst().orElse(null);
+            var fitting = openBars.stream().filter(candidate -> candidate.remaining >= needed);
+            OpenBar bar = (bestFit ? fitting.min(Comparator.comparingInt(candidate -> candidate.remaining))
+                    : fitting.findFirst()).orElse(null);
             if (bar == null) {
                 bar = new OpenBar(stockLengthMm);
                 openBars.add(bar);

@@ -1,5 +1,6 @@
 package com.forgeflow.assignments;
 
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -18,7 +19,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@AutoConfigureMockMvc(addFilters = false)
+@AutoConfigureMockMvc
 class AssignmentIntegrationTest {
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
@@ -27,11 +28,11 @@ class AssignmentIntegrationTest {
 
   @Test
   void listingExposesSeededAssignmentAndAvailableOptions() throws Exception {
-    mvc.perform(get("/api/v1/assignments"))
+    mvc.perform(get("/api/v1/assignments").with(httpBasic("manager", "forgeflow-demo")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].workOrder").value("CUT-1042"))
         .andExpect(jsonPath("$[0].machineId").value(1));
-    mvc.perform(get("/api/v1/assignments/options"))
+    mvc.perform(get("/api/v1/assignments/options").with(httpBasic("manager", "forgeflow-demo")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.employees[0].name").value("Ravi"))
         .andExpect(jsonPath("$.workOrders[0].code").value("CUT-1048"));
@@ -52,7 +53,7 @@ class AssignmentIntegrationTest {
             "scheduledEnd",
             "2027-01-12T13:00:00");
     mvc.perform(
-            post("/api/v1/assignments/check-conflicts")
+            post("/api/v1/assignments/check-conflicts").with(httpBasic("manager", "forgeflow-demo")).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsBytes(overlap)))
         .andExpect(status().isConflict())
@@ -71,7 +72,7 @@ class AssignmentIntegrationTest {
             "scheduledEnd",
             "2027-01-12T14:00:00");
     mvc.perform(
-            post("/api/v1/assignments/check-conflicts")
+            post("/api/v1/assignments/check-conflicts").with(httpBasic("manager", "forgeflow-demo")).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsBytes(boundary)))
         .andExpect(status().isOk())
@@ -163,7 +164,7 @@ class AssignmentIntegrationTest {
             "scheduledEnd",
             "2027-01-12T12:00:00");
     mvc.perform(
-            post("/api/v1/assignments/check-conflicts")
+            post("/api/v1/assignments/check-conflicts").with(httpBasic("manager", "forgeflow-demo")).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsBytes(busyMachine)))
         .andExpect(status().isConflict())
@@ -188,7 +189,7 @@ class AssignmentIntegrationTest {
               "scheduledEnd",
               "2027-01-12T13:00:00");
       mvc.perform(
-              post("/api/v1/assignments/check-conflicts")
+              post("/api/v1/assignments/check-conflicts").with(httpBasic("manager", "forgeflow-demo")).with(csrf())
                   .contentType(MediaType.APPLICATION_JSON)
                   .content(json.writeValueAsBytes(request)))
           .andExpect(status().isBadRequest());
@@ -212,7 +213,7 @@ class AssignmentIntegrationTest {
             "scheduledEnd",
             "2027-01-12T19:00:00");
     mvc.perform(
-            post("/api/v1/assignments/check-conflicts")
+            post("/api/v1/assignments/check-conflicts").with(httpBasic("manager", "forgeflow-demo")).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsBytes(outside)))
         .andExpect(status().isConflict())
@@ -240,7 +241,7 @@ class AssignmentIntegrationTest {
               "scheduledEnd",
               dates[1]);
       mvc.perform(
-              post("/api/v1/assignments/check-conflicts")
+              post("/api/v1/assignments/check-conflicts").with(httpBasic("manager", "forgeflow-demo")).with(csrf())
                   .contentType(MediaType.APPLICATION_JSON)
                   .content(json.writeValueAsBytes(request)))
           .andExpect(status().isBadRequest());
@@ -271,7 +272,7 @@ class AssignmentIntegrationTest {
               "2027-01-13T12:00:00");
       String body =
           mvc.perform(
-                  post("/api/v1/assignments/check-conflicts")
+                  post("/api/v1/assignments/check-conflicts").with(httpBasic("manager", "forgeflow-demo")).with(csrf())
                       .contentType(MediaType.APPLICATION_JSON)
                       .content(json.writeValueAsBytes(request)))
               .andExpect(status().isConflict())
@@ -296,7 +297,7 @@ class AssignmentIntegrationTest {
     jdbc.update("INSERT INTO work_orders VALUES ('ASSEMBLY-1', 'Assembly order', 'ASSEMBLY', 1)");
     try {
       String body =
-          mvc.perform(get("/api/v1/assignments/options"))
+          mvc.perform(get("/api/v1/assignments/options").with(httpBasic("manager", "forgeflow-demo")))
               .andExpect(status().isOk())
               .andReturn()
               .getResponse()

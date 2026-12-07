@@ -1,5 +1,6 @@
 package com.forgeflow.assignments;
 
+import com.forgeflow.auth.FactoryAccess;
 import java.security.Principal;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,30 +13,42 @@ import org.springframework.web.bind.annotation.*;
 public class AssignmentController {
   private final AssignmentService service;
 
-  public AssignmentController(AssignmentService service) {
+  private final FactoryAccess access;
+
+  public AssignmentController(AssignmentService service, FactoryAccess access) {
+    this.access = access;
     this.service = service;
   }
 
   @GetMapping
-  public List<Assignment> list() {
+  public List<Assignment> list(Principal principal) {
+    guard(principal);
     return service.list();
   }
 
   @GetMapping("/options")
-  public Map<String, Object> options() {
+  public Map<String, Object> options(Principal principal) {
+    guard(principal);
     return service.options();
   }
 
   @PostMapping
   public ResponseEntity<Assignment> create(
       @RequestBody AssignmentRequest request, Principal principal) {
+    guard(principal);
     return ResponseEntity.status(201).body(service.create(request, principal.getName()));
   }
 
   @PostMapping("/check-conflicts")
-  public Map<String, Boolean> check(@RequestBody AssignmentRequest request) {
+  public Map<String, Boolean> check(@RequestBody AssignmentRequest request, Principal principal) {
+    guard(principal);
     service.check(request);
     return Map.of("available", true);
+  }
+
+  private void guard(Principal principal) {
+    var actor = access.actor(principal.getName());
+    actor.require(actor.cutting());
   }
 
   @ExceptionHandler(AssignmentConflictException.class)

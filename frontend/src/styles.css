@@ -1007,3 +1007,29 @@ button:focus-visible,input:focus-visible,select:focus-visible { outline:2px soli
 .bar-visual,.waste,.waste-swatch { background:#45433e; }.piece { border-color:var(--surface); }.kerf-segment,.kerf-swatch { background:var(--accent-secondary); }
 .empty-graphic span { background:#554d76; }.empty-graphic span:nth-child(2) { background:#8b4a25; }.empty-graphic span:nth-child(3) { background:#727850; }
 @media(max-width:650px) { .sidebar nav { flex-wrap:wrap; }.nav-item { min-width:120px; }.login-intro h1 { font-size:clamp(40px,10vw,55px); }.metrics strong { font-size:20px; } }
+
+/* Factory journey and catalog use the existing Nuclear Ash tokens. */
+.factory-workspace { min-width: 0; }
+.factory-tabs { display: flex; flex-wrap: wrap; gap: .55rem; margin-bottom: 1.25rem; }
+.factory-panel { margin-bottom: 1rem; padding: clamp(1rem, 3vw, 1.6rem); min-width: 0; overflow-wrap: anywhere; }
+.factory-panel h2 { font-size: 1.25rem; margin-bottom: .8rem; }
+.factory-panel h3 { font-size: 1.05rem; margin-top: 1em; }
+.factory-panel p { color: var(--muted); }
+.factory-panel .btn { margin: .3rem .4rem .35rem 0; }
+.factory-fields { display: grid; gap: .8rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.factory-field { display: grid; align-content: start; gap: .35rem; min-width: 0; margin-bottom: .45rem; }
+.factory-field span { font-weight: 600; }
+.factory-field input, .factory-field select { width: 100%; min-height: 2.65rem; }
+.factory-form { margin: .75rem 0; }
+.factory-list { margin: .75rem 0; padding-left: 1.25rem; }
+.factory-list li { padding: .35rem 0; }
+.factory-order-picker { grid-column: 1 / -1; }
+.factory-order-picker legend { font-size: .95rem; }
+.factory-order-picker label { display: flex; gap: .6rem; align-items: baseline; padding: .4rem 0; }
+.factory-panel details { margin: .75rem 0; }
+.factory-panel summary { cursor: pointer; color: var(--accent-secondary); }
+.factory-panel summary:focus-visible { outline: 2px solid var(--accent-secondary); outline-offset: 3px; }
+.factory-cost { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--border); }
+.factory-cost dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem .65rem; }
+.factory-workspace .primary-btn, .factory-workspace .nav-item.active, .sidebar .nav-item.active { background: #984513; }
+.factory-workspace .primary-btn:hover, .factory-workspace .primary-btn:focus { background: #83390e; }

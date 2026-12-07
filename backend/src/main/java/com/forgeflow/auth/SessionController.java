@@ -7,11 +7,19 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class SessionController {
-    @GetMapping("/api/v1/session")
-    SessionDetails session(Authentication authentication, CsrfToken csrfToken) {
-        String role = authentication.getAuthorities().iterator().next().getAuthority().substring("ROLE_".length());
-        return new SessionDetails(authentication.getName(), role, csrfToken.getToken());
+    private final FactoryAccess access;
+
+    SessionController(FactoryAccess access) {
+        this.access = access;
     }
 
-    record SessionDetails(String username, String role, String csrfToken) {}
+    @GetMapping("/api/v1/session")
+    SessionDetails session(Authentication authentication, CsrfToken csrfToken) {
+        var actor = access.actor(authentication.getName());
+        return new SessionDetails(actor.username(), actor.role(), csrfToken.getToken(),
+            actor.department(), actor.cutting(), actor.manager(), actor.employeeId());
+    }
+
+    record SessionDetails(String username, String role, String csrfToken, String department,
+                          boolean canPlan, boolean factoryManager, long employeeId) {}
 }

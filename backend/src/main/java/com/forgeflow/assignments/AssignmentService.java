@@ -1,6 +1,7 @@
 package com.forgeflow.assignments;
 
 import com.forgeflow.concurrency.PlanningLockRepository;
+import com.forgeflow.factorytime.FactoryTime;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -19,8 +20,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class AssignmentService {
   private final JdbcTemplate jdbc;
   private final PlanningLockRepository lock;
+  private final FactoryTime time;
 
-  public AssignmentService(JdbcTemplate jdbc, PlanningLockRepository lock) {
+  public AssignmentService(JdbcTemplate jdbc, PlanningLockRepository lock, FactoryTime time) {
+    this.time = time;
     this.jdbc = jdbc;
     this.lock = lock;
   }
@@ -29,7 +32,7 @@ public class AssignmentService {
     return jdbc.query(
         "SELECT a.id, a.work_order, a.employee_id, a.machine_id, a.scheduled_start, a.scheduled_end"
             + " FROM assignments a JOIN employees e ON e.id = a.employee_id WHERE e.department ="
-            + " 'Cutting' ORDER BY a.scheduled_start, a.id",
+            + " 'Cutting' AND a.status IN ('ASSIGNED','IN_PROGRESS','PAUSED') ORDER BY a.scheduled_start, a.id",
         (r, n) ->
             new Assignment(
                 r.getLong(1),
@@ -108,10 +111,10 @@ public class AssignmentService {
     long id = Objects.requireNonNull(keys.getKey()).longValue();
     jdbc.update(
         "INSERT INTO assignment_audit (assignment_id, work_order, actor, action, recorded_at)"
-            + " VALUES (?, ?, ?, 'CREATED', CURRENT_TIMESTAMP)",
+            + " VALUES (?, ?, ?, 'CREATED', ?)",
         id,
         request.workOrder(),
-        actor);
+        actor, time.now());
     lock.incrementVersion();
     return new Assignment(
         id,
@@ -159,6 +162,14 @@ public class AssignmentService {
       reject(
           "Employee skill, machine availability or material readiness does not meet the work order"
               + " requirements.");
+    var outages = jdbc.queryForList("""
+        SELECT reason FROM resource_disruptions WHERE (kind='EMPLOYEE' AND resource_id=?)
+        OR (kind='MACHINE' AND resource_id=?)
+        """, String.class, r.employeeId(), r.machineId());
+    if (!outages.isEmpty()) reject("Resource disruption: " + String.join("; ", outages));
+    if (jdbc.queryForObject("SELECT COUNT(*) FROM assignments WHERE status IN ('IN_PROGRESS','PAUSED')"
+        + " AND (employee_id=? OR machine_id=?)", Integer.class, r.employeeId(), r.machineId()) > 0)
+      reject("Employee or machine is occupied by started or paused work.");
     LocalTime shiftStart = LocalTime.parse((String) employee.get("SHIFT_START"));
     LocalTime shiftEnd = LocalTime.parse((String) employee.get("SHIFT_END"));
     if (!r.scheduledStart().toLocalDate().equals(r.scheduledEnd().toLocalDate())

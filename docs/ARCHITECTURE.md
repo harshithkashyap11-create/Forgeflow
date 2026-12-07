@@ -1,31 +1,43 @@
-# Architecture and database design
+# Architecture
 
-A React and Bootstrap client calls a Spring Boot modular monolith. The static build can be served by Spring Boot. Vite is a development build tool and reverse proxy.
+React and Bootstrap call a Spring Boot modular monolith. Spring serves the built frontend and enforces Basic authentication and CSRF for writes. An account resolves to an enabled employee and an explicit role, current department and factory authority. The H2 demo and Oracle use the same SQL extensions and business services.
 
-The assignments module coordinates JDBC queries and writes. The cutting module calls a Java strategy with no database or web dependency and returns a calculated plan. Spring Security authenticates database-backed employee accounts and checks their roles before requests reach planning controllers.
+- `auth` manages persistent BCrypt accounts and offline bootstrap. `workforce` manages people, catalogs and machines.
+- `assignments` validates skill, machine availability, same-day shift, work-order material readiness and overlapping intervals. The production module uses this same service when committing or reassigning work.
+- `factory` manages commercial orders, inventory planning, production, quality and reporting. `algorithms` has no Spring, database or frontend dependencies.
 
-## Data model
+## Core records
 
-| Record | Purpose |
+| Records | Purpose |
 | --- | --- |
-| `factory_planning_state` | One factory row provides a database lock and a monotonic planning version. |
-| `employees` | Stores names, department, skills and daily shift hours. |
-| `machines` | Stores skills and availability for exclusive machines. |
-| `work_orders` | Stores reference, required skill and a seeded material-readiness flag. |
-| `assignments` | Links one work order, employee and machine to a scheduled time range and capture of the creation actor. |
-| `assignment_audit` | Links a transactionally recorded creation event to its assignment. |
+| `employee_accounts`, `employees`, `machines`, catalog tables | Identity, authority, department, skill, shift and availability. Catalog names/codes are stored on employee and machine records for compatibility with legacy records. |
+| `factory_orders`, `quality_inspections` | Commercial status, quote, demand, inspection and dispatch reference. A failed inspection is retained and blocks delivery. |
+| `stock_units`, `stock_movements` | Exclusive received units, available/reserved/consumed state, parent stock, lot, carried cost and movement history. |
+| `factory_plans`, `plan_orders`, `plan_bars`, `plan_cuts` | Immutable proposal contents, identified stock, quantity and remnant calculations, then approval and publication state. |
+| `work_orders`, `assignments`, `resource_disruptions`, `production_runs` | Published commitments, dated resource slots, active outages and start or pause clock. One published cutting batch creates one cutting work order. |
+| `factory_audit`, `assignment_audit`, `workforce_audit` | Attributable state changes committed with the work they describe. |
 
-The project includes Oracle SQL for persistent operation. The default H2 demo runs locally without database setup and resets on process restart. The prototype uses SQL for reads and writes and Spring’s JDBC transaction manager for orchestration.
+## Lock order and isolation
 
-## Resource changes and lock ordering
+1. A write that can change planning state begins a JDBC transaction and locks `factory_planning_state(factory_id=1)` with `FOR UPDATE`.
+2. With that row held, read credentials and resources as needed, recheck the state and update domain rows. Insert audit/movement rows and increment the planning version before committing. All writers that touch a commitment take the factory row first, including workforce changes and account provisioning.
+3. Expensive packing happens outside the transaction. The proposal takes a version before reading demand and stock, checks it after reading, and verifies it under the lock before storing the plan. Approval checks the saved version, changes orders from approved to planned and reserves each available unit in the same transaction. Different drafts may show the same stock while they are unapproved. A stale draft is regenerated.
+4. Scenarios read a bounded input snapshot and run the same Java packing code. Comparison against an approved or published plan adds its own reserved units to the hypothetical pool. The scenario never writes a proposal, reservation, audit event or planning version.
 
-Employee and machine creation and editing acquire the single factory planning row before reading active assignments or changing resources. Assignment confirmation uses the same lock, so participating transactions serialize the validation and write. Audit insertion and planning-version increment occur in the same transaction. The lock is acquired before resource and assignment reads/writes; all future commitment-changing operations must follow that order. This deliberately limits concurrent planning throughput to one writer per factory. No expensive cutting calculation runs under this lock.
+Serializing writers simplifies validation and makes a single shared resource safe across departments. The trade-off is one commitment writer per factory. A coarse version check can invalidate an unrelated draft and require regeneration. Reads and packing do not hold the planning lock. Assignment windows use half-open intervals. Started or paused work retains exclusive execution rights even if the scheduled end has passed.
 
-Edits reject changes to an employee's skill, Cutting department or same-day shift, or a machine's skill or active state, when an assigned, in-progress or paused job would become invalid. An error identifies the affected work order and interval. Independent departments, skills and shifts and their own management workflows are not yet implemented.
+## Cost and time
 
-## Current limits
+All money is decimal INR with a maximum of two fractional digits for posted quotes and unit costs. Material charged to an order is issued unit cost less reusable remnant value, allocated by the length it consumes including kerf. Rounding uses cumulative shares sorted by order ID so the total matches to the paisa. Remnants carry the balance at their original rate, with rounding on issue. The milestone assumes actual usage matches the recorded cut plan; there is no independent physical measurement input.
 
-- Accounts are stored with BCrypt password hashes and an employee link. The demo/test profiles seed fictional accounts. Account administration and bootstrap, persistent local development, department-derived scope, account recovery, SSO, rate limiting and production deployment configuration are future work. Planning accounts still have hard-coded Cutting scope.
-- The UI keeps Basic authentication credentials only in page memory and uses a same-origin CSRF cookie and request token for changes. Use the local prototype on loopback. A network deployment requires TLS and production account management.
-- Work order readiness is a seeded flag. Material reservation, order sourcing, quality and stock accounting belong to later phases.
-- Schedule times are interpreted as factory-local timestamps. The prototype uses same-day daytime shifts and supports creation and conflict previews. Reassignment, lifecycle transitions and priority overrides require later audited workflows.
+The estimated cost is recorded with the quote. Active production seconds are recorded across start, pause and resume. A batch splits measured time by finished piece length. The conversion amount uses a demo rate of INR 600 per active hour. Modeled contribution at dispatch is quoted revenue less material and modeled conversion. It does not track payments, expenses, burden, wages or statutory profit.
+
+Schedules and operation timestamps use factory wall time in the configured IANA zone, default `Asia/Kolkata`. Keep that setting consistent across the deployment. Demo execution permits recording a scheduled assignment outside its time slot so the faculty walkthrough can run on any day. Exclusive resource checks still apply.
+
+## Deployment boundaries
+
+Basic credentials are only retained in the current page's memory. Mutating calls require a same-origin CSRF cookie and request token. The default listener binds to loopback. TLS, rate limiting, credential recovery and production monitoring are deployment work. The application models one factory, one cutting work order per batch and whole-order inspection/dispatch.
+
+## Schedule proposals and scenarios
+
+The standalone scheduling interface consumes a bounded, version-checked factory snapshot. The schedule and repair services calculate outside the lock and retain at most 256 temporary, owner-bound proposals apiece in server memory. Publication locks the factory row first, rechecks identity and snapshot version, and commits through the existing assignment validator and audit tables in one transaction. An informational disruption scenario runs the same repair calculation without retaining a proposal or changing database records. See [scheduling notes](algorithms/SCHEDULING.md) for scope, interruption and time limitations.

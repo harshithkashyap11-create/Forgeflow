@@ -1,0 +1,444 @@
+import React, { useEffect, useId, useState } from "react";
+
+export function Field({ label, name, type = "text", value, options, optional, ...input }) {
+  const id = useId();
+  return <div className="field factory-field">
+    <label htmlFor={id}>{label}</label>
+    {options ? <select id={id} className="form-select" name={name} defaultValue={value} required={!optional}>
+      {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+    </select> : <input id={id} className="form-control" name={name} type={type} defaultValue={value}
+      required={!optional} {...input} />}
+  </div>;
+}
+
+function Panel({ title, children }) {
+  return <section className="form-panel factory-panel"><h2>{title}</h2>{children}</section>;
+}
+
+const rowTitle = (order) => `#${order.id} · ${order.customer}`;
+const itemTitle = (plan) => `Plan #${plan.plan.id}`;
+const status = (value) => value.toLowerCase().replaceAll("_", " ");
+const amount = (value) => value == null ? "Pending" : new Intl.NumberFormat("en-IN", {
+  style: "currency", currency: "INR",
+}).format(value);
+const whole = (value) => Number(value);
+const asMoney = (value) => value.trim();
+const blank = (value) => value === "" ? null : Number(value);
+
+function Action({ children, busy, onClick }) {
+  return <button className="btn secondary-btn" type="button" disabled={busy} onClick={onClick}>{children}</button>;
+}
+
+function Form({ children, label, busy, onSave }) {
+  return <form className="factory-form" onSubmit={(event) => {
+    event.preventDefault();
+    onSave(Object.fromEntries(new FormData(event.currentTarget)));
+  }}>
+    <div className="factory-fields">{children}</div>
+    <button className="btn primary-btn" disabled={busy}>{label}</button>
+  </form>;
+}
+
+function ScheduleFields({ options, suggestion, initial }) {
+  const start = (suggestion?.start || initial?.scheduledStart || "2027-01-12T11:00:00").slice(0, 16);
+  const end = (suggestion?.end || initial?.scheduledEnd || "2027-01-12T12:00:00").slice(0, 16);
+  return <>
+    <Field label="Employee" name="employeeId" value={suggestion?.employeeId ?? initial?.employeeId}
+      options={options.employees.map(({ id, name }) => [id, `#${id} · ${name}`])} />
+    <Field label="Machine" name="machineId" value={suggestion?.machineId ?? initial?.machineId}
+      options={options.machines.map(({ id, name }) => [id, `#${id} · ${name}`])} />
+    <Field label="Scheduled start" name="start" type="datetime-local" value={start} />
+    <Field label="Scheduled end" name="end" type="datetime-local" value={end} />
+  </>;
+}
+
+function schedule(values) {
+  return { employeeId: whole(values.employeeId), machineId: whole(values.machineId), start: values.start, end: values.end };
+}
+
+function RepairPanel({ request, run, pending, load, scenario = false }) {
+  const [draft, setDraft] = useState(null);
+  return <Panel title={scenario ? "Explore a scheduling disruption" : "Propose a schedule repair"}>
+    <p>{scenario ? "Informational only: no live records or planning version are changed." : "Preview a change before approval. Report an actual outage separately under disruptions; this preview only assumes the resource is unavailable."}</p>
+    <p>Use an employee or machine ID, or an assignment ID for a delayed job. Started and paused work stays protected. Repairs retain existing job durations.</p>
+    <Form label={scenario ? "Evaluate scenario" : "Preview repair"} busy={pending} onSave={async (v) => {
+      setDraft(null);
+      const data = await run(() => request(scenario ? "/factory/scheduling-scenario" : "/factory/repairs/preview", {
+        method: "POST", body: JSON.stringify({ kind: v.kind, resourceId: whole(v.resourceId), delayedUntil: v.delayedUntil || null,
+          start: v.start, end: v.end, reason: v.reason }),
+      }));
+      setDraft(data);
+    }}>
+      <Field label="Disruption" name="kind" options={[["EMPLOYEE", "Employee unavailable"], ["MACHINE", "Machine unavailable"], ["DELAY", "Delayed assignment"]]} />
+      <Field label="Employee, machine or assignment ID" name="resourceId" type="number" min="1" />
+      <Field label="Delayed start (only for a delayed assignment)" name="delayedUntil" type="datetime-local" optional />
+      <Field label="Window start (factory time)" name="start" type="datetime-local" value="2027-01-12T09:00" />
+      <Field label="Window end (same day)" name="end" type="datetime-local" value="2027-01-12T18:00" />
+      <Field label="Reason or scenario assumption" name="reason" maxLength="250" />
+    </Form>
+    {draft && <div aria-live="polite">
+      <p>Snapshot version {draft.version} · {draft.moved} assignments moved · {draft.unscheduled} jobs unscheduled.</p>
+      {draft.result.limitReached && <p>Calculation stopped at its configured limit; feasibility is unknown for the remaining jobs.</p>}
+      <p>Assumption: {draft.input.kind} #{draft.input.resourceId}; {draft.input.reason}{draft.input.delayedUntil ? `; delayed until ${draft.input.delayedUntil.replace("T", " ")}` : ""}.</p>
+      {draft.affected.map((j) => <p key={j.id}>Current: {j.workOrder}, assignment #{j.id}, employee #{j.employeeId}, machine #{j.machineId}, {j.scheduledStart.replace("T", " ")}–{j.scheduledEnd.replace("T", " ")}.</p>)}
+      {draft.protectedJobs.map((j) => <p key={j.id}>Protected: {j.workOrder} is {j.status.toLowerCase()}; use the normal pause/resume workflow.</p>)}
+      {draft.result.assignments.map((p) => <p key={p.workOrder}>Proposed for {p.workOrder}: employee #{p.employeeId}, machine #{p.machineId}, {p.start.replace("T", " ")}–{p.end.replace("T", " ")}. Reason: {draft.input.reason}.</p>)}
+      {draft.result.unscheduled.map((p) => <p key={p.workOrder}>{p.workOrder} unscheduled: {p.reason} Try a wider window or restore a compatible resource.</p>)}
+      {!draft.affected.length && !draft.protectedJobs.length && <p>No matching assignments in this window.</p>}
+      {!scenario && draft.moved > 0 && draft.unscheduled === 0 && <Action busy={pending} onClick={async () => {
+        const ok = await run(async () => { await request(`/factory/repairs/${draft.id}/publish`, { method: "POST", body: "{}" }); await load(); return true; }, "Repair approved and committed.");
+        if (ok) setDraft(null);
+      }}>Approve reviewed repair</Action>}
+    </div>}
+  </Panel>;
+}
+
+export default function FactoryWorkspace({ auth, request }) {
+  const management = auth.factoryManager || auth.role === "EXECUTIVE";
+  const sales = auth.factoryManager || (auth.department === "Sales" && auth.role !== "EXECUTIVE");
+  const receiving = auth.factoryManager || (auth.department === "Inventory" && auth.role !== "EXECUTIVE");
+  const shipping = auth.factoryManager || (auth.department === "Dispatch" && auth.role !== "EXECUTIVE");
+  const canPlan = auth.canPlan;
+  const tabs = [
+    [sales || canPlan || management || shipping, "Orders"],
+    [receiving || canPlan || management, "Stock"],
+    [canPlan || management, "Plans"],
+    [true, "Production"],
+    [canPlan || management, "Scenario"],
+    [management, "History"],
+  ].filter(([visible]) => visible).map(([, name]) => name);
+  const [tab, setTab] = useState(tabs[0]);
+  const [data, setData] = useState(null);
+  const [options, setOptions] = useState({ employees: [], machines: [] });
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [selected, setSelected] = useState([]);
+  const [proposal, setProposal] = useState(null);
+  const [scenario, setScenario] = useState(null);
+  const [baseline, setBaseline] = useState("");
+  const [instructions, setInstructions] = useState({});
+  const [history, setHistory] = useState(null);
+  const [costs, setCosts] = useState({});
+  const [suggestion, setSuggestion] = useState(null);
+  const [scheduleDraft, setScheduleDraft] = useState(null);
+
+  async function load() {
+    setData(await request("/factory"));
+    if (canPlan) setOptions(await request("/assignments/options"));
+  }
+  useEffect(() => {
+    let mounted = true;
+    load().catch((failure) => { if (mounted) setError(failure.message); });
+    return () => { mounted = false; };
+  }, []);
+  async function run(work, success, onFailure) {
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await work();
+      if (success) setNotice(success);
+      return response;
+    } catch (failure) {
+      setError(failure.message);
+      onFailure?.(failure);
+      return null;
+    } finally {
+      setPending(false);
+    }
+  }
+  function post(path, data, message) {
+    return run(async () => {
+      const result = await request("/factory" + path, { method: "POST", body: JSON.stringify(data ?? {}) });
+      await load();
+      setSuggestion(null);
+      setCosts({});
+      return result;
+    }, message, (failure) => {
+      if (failure.data?.suggestedStart) {
+        const attempted = data.schedule ?? data;
+        setSuggestion({ path, employeeId: attempted.employeeId, machineId: attempted.machineId,
+          start: failure.data.suggestedStart, end: failure.data.suggestedEnd });
+      }
+    });
+  }
+
+  const suggestedFor = (path) => suggestion?.path === path ? suggestion : null;
+  const id = (order) => `/orders/${order.id}`;
+  const pId = (plan) => `/plans/${plan.plan.id}`;
+  const approved = data?.orders.filter((order) => order.status === "APPROVED") ?? [];
+  const checked = selected.filter((value) => approved.some((order) => order.id === value));
+  function planner(values) {
+    return { orderIds: checked, kerfMm: whole(values.kerf), strategy: values.strategy };
+  }
+
+  const planningFields = <>
+    <fieldset className="factory-order-picker">
+      <legend>Approved orders with the same material</legend>
+      {approved.map((order) => <label key={order.id}>
+        <input type="checkbox" checked={checked.includes(order.id)}
+          onChange={(event) => setSelected(event.target.checked ? [...checked, order.id] : checked.filter((value) => value !== order.id))} />
+        {rowTitle(order)} · {order.material} · {order.quantity} × {order.lengthMm} mm
+      </label>)}
+      {!approved.length && <p>No approved orders available for planning.</p>}
+    </fieldset>
+    <Field label="Saw kerf (mm)" name="kerf" type="number" min="0" max="999999" value="3" />
+    <Field label="Cutting strategy" name="strategy" options={[["FIRST_FIT", "First fit decreasing"], ["BEST_FIT", "Best fit decreasing"]]} />
+  </>;
+
+  return <div className="content factory-workspace">
+    <div className="page-heading"><h1>Factory journey</h1><p>{auth.department} · Factory time {data?.zone || "loading…"}</p></div>
+    <nav className="factory-tabs" aria-label="Factory journey">
+      {tabs.map((name) => <button type="button" key={name} aria-current={name === tab ? "page" : undefined}
+        className={`btn ${name === tab ? "primary-btn" : "secondary-btn"}`}
+        onClick={() => { setTab(name); setError(""); setNotice(""); setSuggestion(null); }}>
+        {name}
+      </button>)}
+    </nav>
+    {error && <p className="notice error" role="alert">{error}</p>}
+    {notice && <p className="notice success" role="status">{notice}</p>}
+    {suggestion && <p className="notice info-note" role="status">
+      Next available slot: {suggestion.start.replace("T", " ")} to {suggestion.end.replace("T", " ")}.
+      Review the suggested times in the schedule form before submitting.
+    </p>}
+    {!data && !error && <p role="status">Loading factory records…</p>}
+
+    {data && tab === "Orders" && <>
+      {sales && <Panel title="New enquiry">
+        <Form label="Create enquiry" busy={pending} onSave={(v) => post("/orders",
+          { ...v, lengthMm: whole(v.lengthMm), quantity: whole(v.quantity) }, "Enquiry created.")}>
+          <Field label="Customer" name="customer" maxLength="100" />
+          <Field label="Material code" name="material" value="AL-30" maxLength="40" />
+          <Field label="Piece length (mm)" name="lengthMm" type="number" min="1" max="1000000" value="2800" />
+          <Field label="Quantity" name="quantity" type="number" min="1" max="2000" value="2" />
+        </Form>
+      </Panel>}
+      {!data.orders.length && <p>No orders recorded.</p>}
+      {data.orders.map((order) => <Panel title={rowTitle(order)} key={order.id}>
+        <p>{order.material} · {order.quantity} × {order.lengthMm} mm · <strong>{status(order.status)}</strong>
+          {order.dispatchRef && ` · Dispatch ${order.dispatchRef}`}</p>
+        {order.sellingPrice != null && <p>Quote {amount(order.sellingPrice)} · Estimated cost {amount(order.quotedCost)}</p>}
+        {sales && ["ENQUIRY", "QUOTED"].includes(order.status) && <Form label="Save quotation" busy={pending}
+          onSave={(v) => post(id(order) + "/quote", { sellingPrice: asMoney(v.sellingPrice), estimatedCost: asMoney(v.estimatedCost) }, "Quotation saved.")}>
+          <Field label="Selling price (INR)" name="sellingPrice" type="number" step="0.01" min="0" value={order.sellingPrice ?? "2500"} />
+          <Field label="Estimated cost (INR)" name="estimatedCost" type="number" step="0.01" min="0" value={order.quotedCost ?? "1200"} />
+        </Form>}
+        {management && order.status === "QUOTED" && <Action busy={pending}
+          onClick={() => post(id(order) + "/approve", {}, "Order approved.")}>Approve quotation</Action>}
+        {canPlan && order.status === "PRODUCED" && <Form label="Record inspection" busy={pending}
+          onSave={(v) => post(id(order) + "/inspect", { ...v, acceptedQuantity: whole(v.acceptedQuantity) }, "Inspection recorded.")}>
+          <Field label="Accepted pieces" name="acceptedQuantity" type="number" min="0" max={order.quantity} value={order.quantity} />
+          <Field label="Inspection notes" name="notes" maxLength="250" />
+        </Form>}
+        {shipping && order.status === "PASSED" && <Form label="Record dispatch" busy={pending}
+          onSave={(v) => post(id(order) + "/dispatch", v, "Order dispatched.")}>
+          <Field label="Dispatch reference" name="reference" maxLength="100" />
+        </Form>}
+        {order.status === "REJECTED" && <p>Dispatch is blocked because the full quantity did not pass inspection.</p>}
+        {management && <Action busy={pending} onClick={() => run(async () => {
+          const cost = await request("/factory" + id(order) + "/cost");
+          setCosts((previous) => ({ ...previous, [order.id]: cost }));
+        })}>Show cost summary</Action>}
+        {costs[order.id] && <CostSummary cost={costs[order.id]} />}
+      </Panel>)}
+    </>}
+
+    {data && tab === "Stock" && <>
+      {receiving && <Panel title="Receive material">
+        <Form label="Receive stock" busy={pending} onSave={(v) => post("/stock", { ...v,
+          lengthMm: whole(v.lengthMm), units: whole(v.units), unitCost: asMoney(v.unitCost),
+        }, "Material received.")}>
+          <Field label="Material code" name="material" value="AL-30" maxLength="40" />
+          <Field label="Lot or receipt reference" name="origin" maxLength="100" />
+          <Field label="Unit length (mm)" name="lengthMm" type="number" min="1" max="1000000" value="6000" />
+          <Field label="Stock units" name="units" type="number" min="1" max="200" value="2" />
+          <Field label="Cost per unit (INR)" name="unitCost" type="number" min="0" step="0.01" value="600" />
+        </Form>
+      </Panel>}
+      <Panel title="Traceable stock">
+        {data.stock.length ? <ul className="factory-list">{data.stock.map((unit) => <li key={unit.id}>
+          #{unit.id} · {unit.material} · {unit.lengthMm} mm · {status(unit.status)} · Lot {unit.origin}
+          {unit.parentId ? ` · Remnant from #${unit.parentId}` : unit.remnant ? " · Remnant" : ""}
+          {unit.cost != null ? ` · ${amount(unit.cost)}` : ""}
+        </li>)}</ul> : <p>No stock received.</p>}
+      </Panel>
+    </>}
+
+    {data && tab === "Plans" && <>
+      {canPlan && <Panel title="Generate cutting proposal">
+        <Form label="Generate proposal" busy={pending || !checked.length} onSave={async (v) => {
+          const plan = await post("/plans", planner(v), "Cutting proposal saved. Stock is still available.");
+          if (plan) setProposal(plan.plan.id);
+        }}>{planningFields}</Form>
+      </Panel>}
+      {!data.plans.length && <p>No saved cutting plans.</p>}
+      {data.plans.map((plan) => <Panel title={itemTitle(plan)} key={plan.plan.id}>
+        <p>{status(plan.plan.status)} · {status(plan.plan.strategy)} · {plan.plan.kerfMm} mm per cut
+          {plan.plan.workOrder && ` · ${plan.plan.workOrder}`}</p>
+        <details open={proposal === plan.plan.id || undefined}>
+          <summary>{plan.bars.length} stock units · Orders {plan.orders.join(", ")}</summary>
+          <ul className="factory-list">{plan.bars.map((bar) => <li key={bar.stockId}>
+            Stock #{bar.stockId} · {bar.stockLength} mm · {bar.remaining} mm remaining · {Object.entries(bar.cuts)
+              .map(([order, quantity]) => `${quantity} pieces for #${order}`).join(", ")}
+          </li>)}</ul>
+        </details>
+        {canPlan && plan.plan.status === "PROPOSED" && <Action busy={pending}
+          onClick={() => post(pId(plan) + "/approve", {}, "Plan approved and stock reserved.")}>Approve and reserve</Action>}
+        {canPlan && plan.plan.status === "APPROVED" && <Action busy={pending}
+          onClick={() => post(pId(plan) + "/publish", {}, "Production plan published.")}>Publish production plan</Action>}
+        {canPlan && plan.plan.status === "PUBLISHED" && !data.jobs.some((job) =>
+          job.workOrder === plan.plan.workOrder && ["ASSIGNED", "IN_PROGRESS", "PAUSED", "COMPLETED"].includes(job.status)) &&
+          <Form label="Assign production" busy={pending || !options.employees.length || !options.machines.length}
+            onSave={(v) => post(pId(plan) + "/assign", schedule(v), "Production assigned.")}>
+            <ScheduleFields key={suggestedFor(pId(plan) + "/assign")?.start}
+              options={options} suggestion={suggestedFor(pId(plan) + "/assign")} />
+          </Form>}
+        {canPlan && ["PROPOSED", "APPROVED", "PUBLISHED"].includes(plan.plan.status) &&
+          <details><summary>Cancel plan</summary>
+            <Form label="Confirm cancellation" busy={pending} onSave={(v) => post(pId(plan) + "/cancel", v, "Plan cancelled.")}>
+              <Field label="Cancellation reason" name="reason" maxLength="250" />
+            </Form>
+          </details>}
+      </Panel>)}
+    </>}
+
+    {data && tab === "Production" && <>
+      {canPlan && <RepairPanel request={request} run={run} pending={pending} load={load} />}
+      {canPlan && <Panel title="Generate production schedule">
+        <p>Preview published, ready cutting work for one factory day. Enter the estimated duration for each job. A proposal is temporary and must be published explicitly.</p>
+        <Form label="Preview schedule" busy={pending} onSave={async (v) => {
+          setScheduleDraft(null);
+          const result = await run(() => request("/factory/schedules/preview", { method: "POST", body: JSON.stringify({
+            start: v.start, end: v.end, durationSeconds: whole(v.durationMinutes) * 60,
+          }) }));
+          setScheduleDraft(result);
+        }}>
+          <Field label="Window start (factory time)" name="start" type="datetime-local" value="2027-01-12T09:00" />
+          <Field label="Window end (same day)" name="end" type="datetime-local" value="2027-01-12T18:00" />
+          <Field label="Estimated minutes per job" name="durationMinutes" type="number" min="1" max="1440" value="60" />
+        </Form>
+        {scheduleDraft && <div aria-live="polite">
+          <p>Snapshot version {scheduleDraft.version}. Review assignments before publishing.</p>
+          {scheduleDraft.result.limitReached && <p>Calculation stopped at its configured limit; narrow the planning scope. This preview cannot be published.</p>}
+          {scheduleDraft.result.assignments.map((a) => <p key={a.workOrder}>{a.workOrder}: employee #{a.employeeId}, machine #{a.machineId}, {a.start.replace("T", " ")}–{a.end.replace("T", " ")}</p>)}
+          {scheduleDraft.result.unscheduled.map((a) => <p key={a.workOrder}>{a.workOrder} unscheduled: {a.reason}</p>)}
+          {!scheduleDraft.result.assignments.length && <p>No assignments can be published from this preview.</p>}
+          {!!scheduleDraft.result.assignments.length && !scheduleDraft.result.limitReached && <Action busy={pending} onClick={async () => {
+            const ok = await run(async () => { await request(`/factory/schedules/${scheduleDraft.id}/publish`, { method: "POST", body: "{}" }); await load(); return true; }, "Schedule published.");
+            if (ok) setScheduleDraft(null);
+          }}>Publish reviewed assignments</Action>}
+        </div>}
+      </Panel>}
+      {canPlan && <Panel title="Resource disruptions">
+        {data.disruptions.length > 0 && <ul className="factory-list">{data.disruptions.map((row) =>
+          <li key={`${row.KIND}-${row.RESOURCE_ID}`}>{row.KIND} #{row.RESOURCE_ID} · {row.REASON}</li>)}</ul>}
+        <Form label="Save disruption update" busy={pending} onSave={(v) => post("/disruptions",
+          { ...v, resourceId: whole(v.resourceId), resolved: v.resolved === "true" }, "Resource disruption updated.")}>
+          <Field label="Resource type" name="kind" options={[["EMPLOYEE", "Employee"], ["MACHINE", "Machine"]]} />
+          <Field label="Resource ID" name="resourceId" type="number" min="1" />
+          <Field label="Update" name="resolved" options={[["false", "Report unavailable"], ["true", "Resolve disruption"]]} />
+          <Field label="Reason" name="reason" maxLength="250" />
+        </Form>
+      </Panel>}
+      {!data.jobs.length && <p>No production jobs in your workspace.</p>}
+      {data.jobs.map((job) => <Panel title={`${job.workOrder} · Assignment #${job.id}`} key={job.id}>
+        <p>{status(job.status)} · Employee #{job.employeeId} · Machine #{job.machineId} · {job.scheduledStart.replace("T", " ")}
+          {" to "}{job.scheduledEnd.replace("T", " ")}</p>
+        {!["REPLACED", "CANCELLED"].includes(job.status) && <Action busy={pending} onClick={() => run(async () => {
+          const rows = await request(`/factory/jobs/${job.id}/instructions`);
+          setInstructions((data) => ({ ...data, [job.id]: rows }));
+        })}>Show cutting instructions</Action>}
+        {instructions[job.id] && <ul className="factory-list">{instructions[job.id].map((row) =>
+          <li key={`${row.stockId}:${row.orderId}`}>
+            Stock #{row.stockId} · {row.material} · Cut {row.quantity} × {row.lengthMm} mm for order #{row.orderId}
+            {" "}· {row.kerfMm} mm per cut
+          </li>)}</ul>}
+        {auth.employeeId === job.employeeId && ({"ASSIGNED": ["start"], "IN_PROGRESS": ["pause", "complete"], "PAUSED": ["resume"]}[job.status] || [])
+          .map((action) => <Action key={action} busy={pending} onClick={() =>
+            post(`/jobs/${job.id}/transition/${action}`, {}, "Production status updated.")}>
+            {action[0].toUpperCase() + action.slice(1)} work
+          </Action>)}
+        {canPlan && job.status === "ASSIGNED" && <details><summary>Reassign unstarted work</summary>
+          <Form label="Save reassignment" busy={pending} onSave={(v) => post(`/jobs/${job.id}/reassign`,
+            { schedule: schedule(v), reason: v.reason, priorityOverride: v.priorityOverride === "true" }, "Work reassigned.")}>
+            <ScheduleFields key={suggestedFor(`/jobs/${job.id}/reassign`)?.start}
+              options={options} suggestion={suggestedFor(`/jobs/${job.id}/reassign`)} initial={job} />
+            <Field label="Reassignment reason" name="reason" maxLength="250" />
+            {auth.factoryManager && <Field label="Approval type" name="priorityOverride"
+              options={[["false", "Routine reassignment"], ["true", "Manager priority override"]]} />}
+          </Form>
+        </details>}
+      </Panel>)}
+    </>}
+
+    {data && tab === "Scenario" && <RepairPanel request={request} run={run} pending={pending} load={load} scenario />}
+    {data && tab === "Scenario" && <Panel title="Compare stock availability">
+      <p>Test the same demand with one stock unit unavailable. The comparison leaves live records untouched.</p>
+      <Form label="Compare scenario" busy={pending || (!baseline && !checked.length)} onSave={(v) => run(async () => {
+        setScenario(null);
+        const result = await request("/factory/scenario", { method: "POST", body: JSON.stringify({
+          proposal: { ...planner(v), orderIds: baseline
+            ? data.plans.find(({ plan }) => plan.id === Number(baseline)).orders : checked },
+          excludedStockId: blank(v.excluded), currentPlanId: blank(baseline),
+        }) });
+        setScenario(result);
+      })}>
+        <div className="field factory-field"><label htmlFor="scenario-baseline">Current cutting plan</label>
+          <select id="scenario-baseline" className="form-select" value={baseline} onChange={(event) => {
+            setBaseline(event.target.value);
+            setScenario(null);
+          }}>
+            <option value="">Calculate from approved orders</option>
+            {data.plans.filter(({ plan }) => ["PROPOSED", "APPROVED", "PUBLISHED"].includes(plan.status))
+              .map((plan) => <option key={plan.plan.id} value={plan.plan.id}>{itemTitle(plan)} · {status(plan.plan.status)}</option>)}
+          </select>
+        </div>
+        {!baseline && planningFields}
+        {baseline && <>
+          <Field label="Scenario saw kerf (mm)" name="kerf" type="number" min="0" max="999999"
+            value={data.plans.find(({ plan }) => plan.id === Number(baseline))?.plan.kerfMm ?? 3} key={baseline} />
+          <Field label="Scenario cutting strategy" name="strategy"
+            options={[["FIRST_FIT", "First fit decreasing"], ["BEST_FIT", "Best fit decreasing"]]} />
+        </> }
+        <Field label="Stock unit ID to exclude" name="excluded" type="number" min="1" />
+      </Form>
+      {scenario?.infeasibleReason && <p role="status">Hypothetical plan could not be packed. {scenario.infeasibleReason}</p>}
+      {scenario?.proposed && <p role="status">Hypothetical plan uses {scenario.proposed.bars.length} units
+        {" "}({scenario.barsDifference >= 0 ? "+" : ""}{scenario.barsDifference} vs current)
+        and leaves {scenario.proposed.remainingMm} mm of reusable stock ({scenario.remnantDifferenceMm} mm difference).</p>}
+    </Panel>}
+
+    {data && tab === "History" && <Panel title="Audit and material movements">
+      <Action busy={pending} onClick={() => run(async () => setHistory(await request("/factory/history")))}>Load recent history</Action>
+      {history && <>
+        <h3>Audit events</h3>
+        <ul className="factory-list">{history.audit.map((row) =>
+          <li key={row.ID}>{row.ACTION} · {row.SUBJECT} · {row.ACTOR}{row.DETAIL ? ` · ${row.DETAIL}` : ""}</li>)}</ul>
+        <h3>Stock movements</h3>
+        <ul className="factory-list">{history.movements.map((row) =>
+          <li key={row.ID}>{row.ACTION} · Stock #{row.STOCK_ID}{row.PLAN_ID ? ` · Plan #${row.PLAN_ID}` : ""} · {row.ACTOR}</li>)}</ul>
+      </>}
+    </Panel>}
+  </div>;
+}
+
+function CostSummary({ cost }) {
+  const mm = (value) => value == null ? "Pending" : `${value} mm`;
+  return <div className="factory-cost" role="status">
+    <dl>
+      <dt>Quoted revenue</dt><dd>{amount(cost.quotedRevenue)}</dd>
+      <dt>Estimated order cost</dt><dd>{amount(cost.estimatedOrderCost)}</dd>
+      <dt>Actual material cost</dt><dd>{amount(cost.actualMaterialCost)}</dd>
+      <dt>Conversion estimate from recorded time</dt><dd>{amount(cost.actualConversionCost)}</dd>
+      <dt>Recorded direct cost including modeled conversion</dt><dd>{amount(cost.actualDirectCost)}</dd>
+      <dt>Modeled contribution at dispatch</dt><dd>{amount(cost.modeledContribution)}</dd>
+      <dt>Finished length</dt><dd>{mm(cost.finishedLengthMm)}</dd>
+      <dt>Allocated planned input</dt><dd>{mm(cost.plannedInputShareMm)}</dd>
+      <dt>Actual material used including kerf</dt><dd>{mm(cost.actualMaterialUsedMm)}</dd>
+      <dt>Kerf loss</dt><dd>{mm(cost.actualKerfMm)}</dd>
+    </dl>
+    <p>INR. Material includes kerf and excludes reusable remnants. Conversion uses ₹600 per active hour.
+      Contribution excludes overhead, taxes, freight and payments.</p>
+  </div>;
+}

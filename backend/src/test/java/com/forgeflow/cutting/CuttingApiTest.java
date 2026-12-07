@@ -22,6 +22,19 @@ class CuttingApiTest {
     MockMvc mvc;
 
     @Test
+    void comparesIdenticalInputsAndProtectsTheEndpoint() throws Exception {
+        String body = "{\"stockLengthMm\":10,\"kerfMm\":1,\"demands\":[{\"orderReference\":\"A\",\"lengthMm\":4,\"quantity\":3}]}";
+        mvc.perform(post("/api/v1/cutting-plans/compare").with(httpBasic("manager", "forgeflow-demo"))
+                .with(csrf().asHeader()).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.exact.optimal").value(true))
+            .andExpect(jsonPath("$.exact.plan.barsUsed").value(2));
+        mvc.perform(post("/api/v1/cutting-plans/compare").with(httpBasic("worker", "forgeflow-demo"))
+                .with(csrf().asHeader()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/cutting-plans/compare").with(httpBasic("manager", "forgeflow-demo"))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void plansTheCompatibleOrderBatch() throws Exception {
         mvc.perform(post("/api/v1/cutting-plans/generate")
                         .with(httpBasic("manager", "forgeflow-demo"))

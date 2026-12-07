@@ -1,18 +1,23 @@
-# Week 6 permission matrix
+# Permissions
 
-This matrix specifies the intended milestone policy; the prototype does not yet implement all of it. Every identity and department must come from the authenticated employee account, never a request field. Deny by default. Department scope applies to both reads and writes.
+The server derives employee identity and department from the enabled database account. An account with the Manager role needs explicit factory authority for factory setup or global commercial operations. A supervisor or department manager can plan only inside Cutting. A factory manager can operate that same manufacturing workspace. Executives have factory-wide reporting and quote approval.
 
-| Action | Worker | Supervisor | Manager | Executive |
+| Action | Worker | Supervisor or department manager | Factory manager | Executive |
 | --- | --- | --- | --- | --- |
-| View own work and start/complete it | Own assignments | Own assignments | Own assignments | Own assignments |
-| View department work and assign it | No | Own department | Own department | No |
-| Configure employees, departments, skills, shifts and machines | No | No | Authorised factory scope | No |
-| Administer employee accounts | No | No | Authorised factory scope | No |
-| Create enquiries and quotations | Sales department only | Sales department only | Sales department or authorised factory scope | Read only |
-| Approve quotations | No | No | Authorised factory scope | Authorised factory scope |
-| Receive material | Inventory department only | Inventory department only | Authorised factory scope | Read only |
-| Generate and approve cutting proposals | No | Cutting department | Cutting department | Read only |
-| Record dispatch | Dispatch department only | Dispatch department only | Authorised factory scope | Read only |
-| View order cost summary | No | No | Authorised factory scope | Factory scope |
+| See and execute assigned production | Own | Own | Own | Own if assigned |
+| View and schedule Cutting jobs, publish plans and manage disruptions | — | Cutting | Yes | Read plans |
+| Reassign an unstarted Cutting job | — | Cutting | Yes | — |
+| Record an explicit priority override that still passes scheduling checks | — | — | Yes | — |
+| Inspect completed production | — | Cutting | Yes | — |
+| Add or edit employees/machines, add catalog entries, provision or disable ordinary accounts | — | — | Yes | — |
+| Create enquiries and record quotes | Sales | Sales | Yes | Read only |
+| Approve a quote | — | — | Yes | Yes |
+| Receive material | Inventory | Inventory | Yes | Read only |
+| Generate, approve or cancel a cutting plan | — | Cutting | Yes | Read only |
+| Dispatch an accepted order | Dispatch | Dispatch | Yes | Read only |
+| See cost summaries and factory audit history | — | — | Yes | Yes |
+| Compare a read-only stock scenario | — | Cutting | Yes | Yes |
 
-A role alone does not grant a department-specific operation; designated department membership or explicit factory-wide manager authority is required. Account provisioning and assignment of factory-wide authority must be protected, audited, and bootstrapped outside public self-registration. Access to other departments' commitments is limited to the minimum needed to report an unavailable shared resource. The current prototype uses database-backed accounts and hard-coded Cutting scope; this document is a target, not a claim that these controls exist.
+Cutting can see order production details and compatible shared stock without commercial prices. Dispatch can see customer and quality status for shipping. Cross-department machine conflicts expose only resource unavailability and the next free time when available. The first manager is bootstrapped by an Oracle schema operator. Ordinary account administration cannot grant factory authority or disable that manager.
+
+Schedule previews and publication, and repair previews and approval, require Cutting supervisor/department-manager authority or factory-manager authority. The server rechecks authority at publication. The read-only scheduling scenario is also available to executives. Neither a repair nor a priority override bypasses skill, shift, disruption or overlap validation. Existing manual overrides remain factory-manager only.

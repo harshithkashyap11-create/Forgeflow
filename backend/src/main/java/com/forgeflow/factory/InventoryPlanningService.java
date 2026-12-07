@@ -1,0 +1,231 @@
+package com.forgeflow.factory;
+
+import com.forgeflow.algorithms.StockCutting;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import static com.forgeflow.factory.FactoryRecords.*;
+import static com.forgeflow.factory.FactoryStore.*;
+
+@Service
+class InventoryPlanningService {
+    private final FactoryStore store;
+    private final StockCutting cutter = new StockCutting();
+
+    InventoryPlanningService(FactoryStore store) { this.store = store; }
+
+    @Transactional
+    public Map<String, Object> receive(String username, Receipt input) {
+        String material = material(input.material());
+        String origin = text(input.origin(), 100, "a receipt or lot reference");
+        BigDecimal cost = money(input.unitCost());
+        if (input.lengthMm() < 1 || input.lengthMm() > 1_000_000 || input.units() < 1 || input.units() > 200)
+            throw new IllegalArgumentException("Receive 1–200 units of 1–1,000,000 mm each.");
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.operations("Inventory"));
+        long first = store.nextStock();
+        for (long id = first; id < first + input.units(); id++) {
+            store.jdbc.update("""
+                INSERT INTO stock_units (id,material,origin_ref,length_mm,cost,status) VALUES (?,?,?,?,?,'AVAILABLE')
+                """, id, material, origin, input.lengthMm(), cost);
+            store.movement(id, null, "RECEIPT", username);
+        }
+        store.audit(username, "MATERIAL_RECEIVED", origin, input.units() + " units of " + material + ", starting with " + first);
+        store.lock.incrementVersion();
+        return Map.of("firstStockId", first, "units", input.units());
+    }
+
+    public PlanningInput input(Proposal request) { return input(request, null); }
+
+    PlanningInput input(Proposal request, PlanView current) {
+        if (request == null || request.orderIds() == null || request.orderIds().isEmpty()
+                || request.orderIds().size() > 200 || request.orderIds().stream().anyMatch(java.util.Objects::isNull)
+                || new HashSet<>(request.orderIds()).size() != request.orderIds().size()) {
+            throw new IllegalArgumentException("Select 1–200 distinct approved orders.");
+        }
+        long version = store.lock.version();
+        var orders = request.orderIds().stream().sorted().map(store::order).toList();
+        String material = orders.getFirst().material();
+        if (current != null) {
+            state(current.orders().equals(orders.stream().map(Order::id).toList()),
+                "Choose the same orders as the saved plan.");
+        }
+        boolean committed = current != null && List.of("APPROVED", "PUBLISHED").contains(current.plan().status());
+        String requiredStatus = committed ? "PLANNED" : "APPROVED";
+        state(orders.stream().allMatch(order -> requiredStatus.equals(order.status()) && material.equals(order.material())),
+            "Select compatible orders available for this scenario or proposal.");
+        var stock = new ArrayList<>(store.available(material));
+        if (committed) {
+            stock.addAll(store.jdbc.query("""
+                SELECT s.id,s.length_mm,s.parent_id FROM stock_units s
+                JOIN plan_bars b ON b.stock_id=s.id WHERE b.plan_id=? AND s.status='RESERVED' ORDER BY s.id
+                """, (r, i) -> new StockCutting.Unit(r.getLong(1), r.getInt(2), r.getObject(3) != null),
+                current.plan().id()));
+        }
+        state(version == store.lock.version(), "Factory state changed while reading inputs. Try again.");
+        return new PlanningInput(version, orders, stock);
+    }
+
+    public StockCutting.Plan calculate(Proposal request, PlanningInput input, Long excludedStock) {
+        var demand = input.orders().stream().map(o -> new StockCutting.Demand(o.id(), o.lengthMm(), o.quantity())).toList();
+        var stock = input.stock().stream().filter(s -> excludedStock == null || s.id() != excludedStock).toList();
+        return cutter.plan(stock, demand, request.kerfMm(), request.strategy());
+    }
+
+    @Transactional
+    public PlanView save(String username, Proposal request, PlanningInput input, StockCutting.Plan plan) {
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.cutting());
+        state(input.version() == store.lock.version(), "Stock or planning data changed. Generate a fresh proposal.");
+        long id = store.nextPlan();
+        store.jdbc.update("INSERT INTO factory_plans (id,status,strategy,saved_version,kerf_mm) VALUES (?,'PROPOSED',?,?,?)",
+            id, request.strategy().name(), input.version(), request.kerfMm());
+        for (var order : input.orders())
+            store.jdbc.update("INSERT INTO plan_orders (plan_id,order_id) VALUES (?,?)", id, order.id());
+        for (var bar : plan.bars()) {
+            store.jdbc.update("INSERT INTO plan_bars VALUES (?,?,?)", id, bar.stockId(), bar.remaining());
+            bar.cuts().forEach((order, quantity) -> store.jdbc.update("INSERT INTO plan_cuts VALUES (?,?,?,?)",
+                id, bar.stockId(), order, quantity));
+        }
+        store.audit(username, "PLAN_PROPOSED", "Plan " + id, plan.bars().size() + " stock units, " + plan.pieces() + " pieces");
+        return store.plan(id);
+    }
+
+    @Transactional
+    public PlanView approve(String username, long id) {
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.cutting());
+        var view = store.plan(id);
+        state("PROPOSED".equals(view.plan().status()), "Only a proposed plan may be approved.");
+        state(view.plan().savedVersion() == store.lock.version(), "This proposal is stale. Generate a fresh proposal.");
+        for (long order : view.orders()) {
+            state(store.jdbc.update("UPDATE factory_orders SET status='PLANNED' WHERE id=? AND status='APPROVED'", order) == 1,
+                "An order is already planned or is no longer approved.");
+        }
+        for (var bar : view.bars()) {
+            setStock(bar.stockId(), "AVAILABLE", "RESERVED");
+            store.movement(bar.stockId(), id, "RESERVE", username);
+        }
+        change(username, id, "APPROVED", null);
+        return store.plan(id);
+    }
+
+    @Transactional
+    public PlanView publish(String username, long id) {
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.cutting());
+        state("APPROVED".equals(store.header(id).status()), "Approve and reserve the plan before publishing.");
+        String code = "PLAN-" + id;
+        store.jdbc.update("INSERT INTO work_orders VALUES (?,?,'CUTTING',1)", code, "Production for cutting plan " + id);
+        store.jdbc.update("UPDATE factory_plans SET work_order=? WHERE id=?", code, id);
+        change(username, id, "PUBLISHED", code);
+        return store.plan(id);
+    }
+
+    @Transactional
+    public PlanView cancel(String username, long id, Reason input) {
+        String reason = text(input.reason(), 250, "a cancellation reason");
+        store.lock.lockFactory();
+        var actor = store.access.actor(username);
+        actor.require(actor.cutting());
+        var view = store.plan(id);
+        var plan = view.plan();
+        state(List.of("PROPOSED", "APPROVED", "PUBLISHED").contains(plan.status()), "This plan can no longer be cancelled.");
+        if ("PUBLISHED".equals(plan.status())) {
+            var activities = store.jdbc.queryForList("""
+                SELECT id FROM assignments WHERE work_order=? AND status IN ('IN_PROGRESS','PAUSED','COMPLETED')
+                """, Long.class, plan.workOrder());
+            state(activities.isEmpty(), "Started or completed production cannot be cancelled.");
+            for (long job : store.jdbc.queryForList("SELECT id FROM assignments WHERE work_order=? AND status='ASSIGNED'",
+                Long.class, plan.workOrder())) {
+                store.jdbc.update("UPDATE assignments SET status='CANCELLED' WHERE id=?", job);
+                store.jdbc.update("INSERT INTO assignment_audit (assignment_id,work_order,actor,action,recorded_at) VALUES (?,?,?,'PLAN_CANCELLED',?)",
+                    job, plan.workOrder(), username, store.now());
+            }
+            store.jdbc.update("UPDATE work_orders SET material_ready=0 WHERE code=?", plan.workOrder());
+        }
+        if (!"PROPOSED".equals(plan.status())) {
+            for (var bar : view.bars()) {
+                setStock(bar.stockId(), "RESERVED", "AVAILABLE");
+                store.movement(bar.stockId(), id, "RELEASE", username);
+            }
+            for (long order : view.orders()) {
+                store.jdbc.update("UPDATE factory_orders SET status='APPROVED' WHERE id=? AND status='PLANNED'", order);
+            }
+        }
+        change(username, id, "CANCELLED", reason);
+        return store.plan(id);
+    }
+
+    // Invoked only inside the execution transaction, after taking the factory lock.
+    void consume(String username, String workOrder) {
+        long id = one(store.jdbc.queryForList("SELECT id FROM factory_plans WHERE work_order=?", Long.class, workOrder),
+            "Published cutting plan");
+        var view = store.plan(id);
+        state("PUBLISHED".equals(view.plan().status()), "The plan is no longer available for production.");
+        Map<Long, Order> orders = new TreeMap<>();
+        view.orders().forEach(orderId -> orders.put(orderId, store.order(orderId)));
+        Map<Long, BigDecimal> totals = new TreeMap<>();
+        long nextStock = store.nextStock();
+        for (var bar : view.bars()) {
+            var stock = one(store.jdbc.query("SELECT material,origin_ref,cost FROM stock_units WHERE id=?",
+                (r, i) -> new MaterialLot(r.getString(1), r.getString(2), r.getBigDecimal(3)), bar.stockId()), "Stock unit");
+            BigDecimal remnant = portion(stock.cost(), bar.remaining(), bar.stockLength());
+            setStock(bar.stockId(), "RESERVED", "CONSUMED");
+            store.movement(bar.stockId(), id, "CONSUME", username);
+            if (bar.remaining() > 0) {
+                long newId = nextStock++;
+                store.jdbc.update("""
+                    INSERT INTO stock_units (id,material,origin_ref,parent_id,length_mm,cost,status)
+                    VALUES (?,?,?,?,?,?,'AVAILABLE')
+                    """, newId, stock.material(), stock.origin(), bar.stockId(), bar.remaining(), remnant);
+                store.movement(newId, id, "REMNANT", username);
+            }
+            long used = bar.stockLength() - bar.remaining();
+            long cumulative = 0;
+            BigDecimal allocated = BigDecimal.ZERO;
+            BigDecimal consumed = stock.cost().subtract(remnant);
+            for (var cut : new TreeMap<>(bar.cuts()).entrySet()) {
+                cumulative += (long) (orders.get(cut.getKey()).lengthMm() + view.plan().kerfMm()) * cut.getValue();
+                BigDecimal target = portion(consumed, cumulative, used);
+                totals.merge(cut.getKey(), target.subtract(allocated), BigDecimal::add);
+                allocated = target;
+            }
+            state(cumulative == used, "Plan length does not reconcile with the material issued.");
+        }
+        totals.forEach((order, cost) -> {
+            store.jdbc.update("UPDATE plan_orders SET actual_material_cost=? WHERE plan_id=? AND order_id=?", cost, id, order);
+            store.jdbc.update("UPDATE factory_orders SET status='PRODUCED' WHERE id=?", order);
+        });
+        store.jdbc.update("UPDATE work_orders SET material_ready=0 WHERE code=?", workOrder);
+        change(username, id, "CONSUMED", workOrder);
+    }
+
+    private record MaterialLot(String material, String origin, BigDecimal cost) {}
+
+    private BigDecimal portion(BigDecimal cost, long numerator, long denominator) {
+        return cost.multiply(BigDecimal.valueOf(numerator)).divide(BigDecimal.valueOf(denominator), 2, RoundingMode.HALF_UP);
+    }
+
+    private void setStock(long id, String before, String after) {
+        state(store.jdbc.update("UPDATE stock_units SET status=? WHERE id=? AND status=?", after, id, before) == 1,
+            "Stock unit " + id + " is no longer " + before.toLowerCase(java.util.Locale.ROOT) + ".");
+    }
+
+    private void change(String actor, long id, String status, String detail) {
+        store.jdbc.update("UPDATE factory_plans SET status=? WHERE id=?", status, id);
+        store.audit(actor, "PLAN_" + status, "Plan " + id, detail);
+        store.lock.incrementVersion();
+    }
+}

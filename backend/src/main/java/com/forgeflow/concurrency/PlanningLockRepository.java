@@ -17,6 +17,10 @@ public class PlanningLockRepository {
         Long.class);
   }
 
+  public long version() {
+    return jdbc.queryForObject("SELECT planning_version FROM factory_planning_state WHERE factory_id = 1", Long.class);
+  }
+
   public void incrementVersion() {
     jdbc.update(
         "UPDATE factory_planning_state SET planning_version = planning_version + 1 WHERE factory_id"
