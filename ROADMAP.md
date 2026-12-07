@@ -4,7 +4,7 @@ The current prototype combines the project foundation with the first cutting and
 
 | Milestone | Scope |
 | --- | --- |
-| Workforce and factory setup | Persist employees, accounts, skills, shifts and configurable resources. |
+| Workforce and factory setup | Employee and machine creation/editing exists; independent departments, skills, shifts and persistent accounts remain outstanding. |
 | Sales and procurement | Connect quotations, approved orders, purchasing and material receipts. |
 | Inventory and optimisation | Add traceable reservations, remnant tracking, and compare cutting strategies. |
 | Production and repair | Add plan publication, explicit reassignment, priority approvals and disruption repair. |

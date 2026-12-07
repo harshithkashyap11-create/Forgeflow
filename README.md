@@ -5,6 +5,7 @@ One factory. One connected workspace.
 ForgeFlow is a manufacturing operations prototype for a single metal fabrication shop. This release implements the specification’s first two workflows. The full order-to-profit roadmap is in [ROADMAP.md](ROADMAP.md).
 
 - **Assignments.** Managers and supervisors can check availability and confirm work orders. The database serialises competing commitments for employees and machines. A conflict can include the next available slot on the same shift.
+- **Factory setup.** Managers can create and edit employees and machines. Changes that would invalidate an active assignment are rejected under the planning lock. Departments, skills and shifts are currently fields rather than independent managed records.
 - **Cutting planner.** Combine demand from compatible orders and generate a bar-by-bar plan. The plan accounts for saw kerf per cut and reports finished-piece utilisation and unused length.
 
 ## Run the local demo
@@ -29,7 +30,7 @@ Use **Open demo as manager** or sign in with `manager` or `supervisor` and the s
 
 ## Run with Oracle Database
 
-Apply [prototype_schema.sql](database/prototype_schema.sql), [workforce_migration.sql](database/workforce_migration.sql), and then [prototype_seed.sql](database/prototype_seed.sql) in an empty application schema. The seed script adds fictional demo records. Schema setup requires tablespace quota and privileges to connect and create tables and sequences for identity columns. Ask the database administrator for an application account with those permissions for installation.
+Apply [prototype_schema.sql](database/prototype_schema.sql), [workforce_migration.sql](database/workforce_migration.sql), [account_migration.sql](database/account_migration.sql), and then [prototype_seed.sql](database/prototype_seed.sql) in an empty application schema. The seed script adds fictional demo records. Schema setup requires tablespace quota and privileges to connect and create tables and sequences for identity columns. Ask the database administrator for an application account with those permissions for installation.
 
 Set these environment variables before starting the same backend command:
 
@@ -39,11 +40,8 @@ Set these environment variables before starting the same backend command:
 | `FORGEFLOW_DB_URL` | JDBC thin URL such as `jdbc:oracle:thin:@//127.0.0.1:1521/FREEPDB1` |
 | `FORGEFLOW_DB_USER` | Application schema username |
 | `FORGEFLOW_DB_PASSWORD` | Application schema password |
-| `FORGEFLOW_MANAGER_PASSWORD` | Manager account password |
-| `FORGEFLOW_SUPERVISOR_PASSWORD` | Supervisor account password |
-| `FORGEFLOW_WORKER_PASSWORD` | Worker account password |
 
-The Oracle profile uses externally configured credentials and preserves confirmed assignments. The prototype binds to loopback by default. The public demo credentials are for the local H2 profile. See [architecture and limits](docs/ARCHITECTURE.md) for authentication and deployment boundaries.
+The Oracle profile uses externally configured database credentials and preserves confirmed assignments. The account migration creates an empty account table; account provisioning and a safe bootstrap workflow are not yet implemented, so Oracle sign-in is not yet ready for use. The prototype binds to loopback by default. The public demo credentials are for the local H2 profile. See [architecture and limits](docs/ARCHITECTURE.md) for authentication and deployment boundaries.
 
 ## Check the code
 
@@ -56,6 +54,7 @@ Backend tests cover interval boundaries, machine and employee conflicts, simulta
 
 The Oracle-backed prototype was checked with Oracle AI Database 26ai Free. Two simultaneous overlapping confirmations returned one HTTP 201 and one HTTP 409. The database recorded one assignment and one audit event for the competing requests.
 
+- [Proposed permission matrix](docs/PERMISSION_MATRIX.md) (not yet fully implemented)
 - [Prototype requirements](docs/REQUIREMENTS.md)
 - [Architecture and database design](docs/ARCHITECTURE.md)
 - [Assignment conflict policy](docs/ASSIGNMENT_CONFLICT_POLICY.md)

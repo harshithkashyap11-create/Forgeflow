@@ -49,3 +49,11 @@ CREATE TABLE workforce_audit (
     resource_id BIGINT NOT NULL,
     recorded_at TIMESTAMP NOT NULL
 );
+
+CREATE TABLE employee_accounts (
+    username VARCHAR(100) PRIMARY KEY,
+    employee_id BIGINT NOT NULL REFERENCES employees(id),
+    password_hash VARCHAR(100) NOT NULL,
+    role VARCHAR(20) NOT NULL CHECK (role IN ('WORKER','SUPERVISOR','MANAGER','EXECUTIVE')),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0,1))
+);

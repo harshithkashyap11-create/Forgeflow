@@ -60,6 +60,56 @@ public class WorkforceController {
         return Map.of("id", id);
     }
 
+    @PutMapping("/employees/{id}")
+    @Transactional
+    public Map<String, Long> updateEmployee(@PathVariable long id, @RequestBody Employee employee, Principal actor) {
+        validateEmployee(employee);
+        lock.lockFactory();
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM employees WHERE id = ?", Integer.class, id) == 0)
+            throw new IllegalArgumentException("Unknown employee.");
+        var commitments = jdbc.queryForList("SELECT a.work_order, a.scheduled_start, a.scheduled_end, w.required_skill FROM assignments a JOIN work_orders w ON w.code = a.work_order WHERE a.employee_id = ? AND a.status IN ('ASSIGNED','IN_PROGRESS','PAUSED')", id);
+        for (var commitment : commitments) {
+            var start = ((java.sql.Timestamp) commitment.get("SCHEDULED_START")).toLocalDateTime();
+            var end = ((java.sql.Timestamp) commitment.get("SCHEDULED_END")).toLocalDateTime();
+            if (!"Cutting".equals(employee.department().strip())
+                || !employee.skill().strip().equalsIgnoreCase((String) commitment.get("REQUIRED_SKILL"))
+                || !start.toLocalDate().equals(end.toLocalDate())
+                || start.toLocalTime().isBefore(LocalTime.parse(employee.shiftStart()))
+                || end.toLocalTime().isAfter(LocalTime.parse(employee.shiftEnd())))
+                throw new CommitmentConflict("Change would invalidate assignment " + commitment.get("WORK_ORDER") + " (" + start + " to " + end + ").");
+        }
+        jdbc.update("UPDATE employees SET name=?, department=?, skill=?, shift_start=?, shift_end=? WHERE id=?", employee.name().strip(), employee.department().strip(), employee.skill().strip().toUpperCase(java.util.Locale.ROOT), employee.shiftStart(), employee.shiftEnd(), id);
+        audit(actor, "EMPLOYEE_UPDATED", id);
+        return Map.of("id", id);
+    }
+
+    @PutMapping("/machines/{id}")
+    @Transactional
+    public Map<String, Long> updateMachine(@PathVariable long id, @RequestBody Machine machine, Principal actor) {
+        validateMachine(machine);
+        lock.lockFactory();
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM machines WHERE id = ?", Integer.class, id) == 0)
+            throw new IllegalArgumentException("Unknown machine.");
+        var commitments = jdbc.queryForList("SELECT a.work_order, a.scheduled_start, a.scheduled_end, w.required_skill FROM assignments a JOIN work_orders w ON w.code = a.work_order WHERE a.machine_id = ? AND a.status IN ('ASSIGNED','IN_PROGRESS','PAUSED')", id);
+        for (var commitment : commitments) {
+            if (!machine.active() || !machine.skill().strip().equalsIgnoreCase((String) commitment.get("REQUIRED_SKILL")))
+                throw new CommitmentConflict("Change would invalidate assignment " + commitment.get("WORK_ORDER") + " (" + commitment.get("SCHEDULED_START") + " to " + commitment.get("SCHEDULED_END") + ").");
+        }
+        jdbc.update("UPDATE machines SET name=?, skill=?, active=? WHERE id=?", machine.name().strip(), machine.skill().strip().toUpperCase(java.util.Locale.ROOT), machine.active() ? 1 : 0, id);
+        audit(actor, "MACHINE_UPDATED", id);
+        return Map.of("id", id);
+    }
+
+    private static class CommitmentConflict extends RuntimeException {
+        CommitmentConflict(String message) { super(message); }
+    }
+
+    @ExceptionHandler(CommitmentConflict.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public Map<String, String> conflict(CommitmentConflict error) {
+        return Map.of("message", error.getMessage());
+    }
+
     private void validateEmployee(Employee employee) {
         if (employee == null || !validText(employee.name()) || !validText(employee.department())
                 || !validText(employee.skill())) throw new IllegalArgumentException("Enter a name, department and skill.");

@@ -1,7 +1,6 @@
 package com.forgeflow.auth;
 
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
@@ -10,7 +9,8 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.springframework.security.provisioning.InMemoryUserDetailsManager;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
@@ -61,20 +61,13 @@ class SecurityConfig {
     }
 
     @Bean
-    UserDetailsService planningAccounts(BCryptPasswordEncoder encoder,
-            @Value("${forgeflow.auth.manager-password}") String managerPassword,
-            @Value("${forgeflow.auth.supervisor-password}") String supervisorPassword,
-            @Value("${forgeflow.auth.worker-password}") String workerPassword) {
-        return new InMemoryUserDetailsManager(
-                User.withUsername("manager").password(encode(encoder, managerPassword)).roles("MANAGER").build(),
-                User.withUsername("supervisor").password(encode(encoder, supervisorPassword)).roles("SUPERVISOR").build(),
-                User.withUsername("worker").password(encode(encoder, workerPassword)).roles("WORKER").build());
-    }
-
-    private String encode(BCryptPasswordEncoder encoder, String password) {
-        if (password.isBlank()) {
-            throw new IllegalArgumentException("ForgeFlow account passwords must be set.");
-        }
-        return encoder.encode(password);
+    UserDetailsService planningAccounts(JdbcTemplate jdbc) {
+        return username -> jdbc.query(
+                "SELECT username, password_hash, role, enabled FROM employee_accounts WHERE username = ?",
+                (row, index) -> User.withUsername(row.getString("username"))
+                        .password(row.getString("password_hash"))
+                        .roles(row.getString("role"))
+                        .disabled(row.getInt("enabled") != 1).build(), username)
+                .stream().findFirst().orElseThrow(() -> new UsernameNotFoundException("Unknown account"));
     }
 }
