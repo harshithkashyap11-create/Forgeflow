@@ -56,6 +56,8 @@ Schedule and repair previews use the existing planning version, assignments and 
 
 ## Legacy assignment timestamp preflight (preparation only)
 
+The assignment instant migration checks active production clock timestamps under the planning lock before it writes migrated assignment instants. If an active clock falls in an ambiguous or nonexistent factory-local time, migration stops and requires operator review. This check does not migrate production clocks or establish elapsed-time accuracy across time-zone transitions. Oracle behavior still requires verification.
+
 Before designing or running a future instant migration, stop all writers and take a backup. Establish the IANA zone that was actually used for the legacy data; the current setting is not proof that it was always the same. With the Oracle connection environment above and a JDK 21, build the application and run:
 
 ```sh

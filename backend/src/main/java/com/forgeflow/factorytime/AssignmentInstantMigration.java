@@ -45,6 +45,15 @@ public class AssignmentInstantMigration {
         if (lock.version()!=version || jdbc.queryForObject("SELECT COUNT(*) FROM factory_time_config",Integer.class)!=0
             || jdbc.queryForObject("SELECT COUNT(*) FROM assignments",Integer.class)!=rows.size())
             throw new IllegalStateException("Planning data changed during timestamp migration; retry with writers stopped.");
+        jdbc.query("SELECT assignment_id,active_since FROM production_runs WHERE active_since IS NOT NULL", r -> {
+            LocalDateTime activeSince = r.getObject("active_since", LocalDateTime.class);
+            try {
+                rules.resolve(activeSince, zone);
+            } catch (IllegalArgumentException bad) {
+                throw new IllegalStateException("Production clock for assignment " + r.getLong("assignment_id")
+                    + " has an ambiguous or invalid legacy time; review before migration.", bad);
+            }
+        });
         for (var row:rows) {
             int changed=jdbc.update("UPDATE assignments SET start_epoch=?,end_epoch=? WHERE id=? AND scheduled_start=? AND scheduled_end=? AND start_epoch IS NULL AND end_epoch IS NULL",
                 row.startEpoch(),row.endEpoch(),row.id(),row.start(),row.end());
