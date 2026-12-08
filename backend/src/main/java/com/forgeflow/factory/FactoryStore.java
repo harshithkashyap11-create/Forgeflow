@@ -235,6 +235,14 @@ class FactoryStore {
         return epoch == null ? null : Instant.ofEpochSecond(epoch);
     }
 
+    void routedStockState(long id, String from, String to) {
+        state(jdbc.update("""
+            UPDATE stock_units SET status=? WHERE id=? AND status=?
+            AND NOT EXISTS (SELECT 1 FROM stock_returns r WHERE r.stock_id=stock_units.id)
+            AND NOT EXISTS (SELECT 1 FROM stock_controls c WHERE c.stock_id=stock_units.id)
+            """, to, id, from) == 1, "Stock #" + id + " is no longer " + from.toLowerCase(java.util.Locale.ROOT) + ".");
+    }
+
     static <T> T one(List<T> rows, String label) {
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, label + " was not found.");
         return rows.getFirst();

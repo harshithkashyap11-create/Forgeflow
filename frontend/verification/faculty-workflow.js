@@ -12,6 +12,7 @@ async (page) => {
     await button(page,"Production").waitFor();
   };
   const date = "2036-01-07";
+  const withReplacement = new URL(page.url()).searchParams.has("replacement");
   await page.getByRole("button",{name:/Open demo as manager/}).click();
   await go("Factory setup");
   await fill(page, {"Factory name":"Apex Aluminium Works",Address:"10 Fictional Lane","Hourly machine rate":"360"});
@@ -148,11 +149,35 @@ async (page) => {
   await advanceTo("RO-1-1");
   await button(cutting,"Start work").click();
   await button(cutting,"Show batch material and measurements").click();
-  await fill(cutting,{"Order #1 SIDE quantity":"4","Order #1 SIDE measured length (mm)":"900",
+  await fill(cutting,{"Order #1 SIDE quantity":withReplacement ? "3" : "4","Order #1 SIDE measured length (mm)":"900",
     "Order #2 SIDE quantity":"2","Order #2 SIDE measured length (mm)":"900",
-    "Reusable length (mm)":"582","Scrap length (mm)":"0","Cutting losses (mm)":"18"});
+    "Reusable length (mm)":withReplacement ? "632" : "582","Scrap length (mm)":"0","Cutting losses (mm)":"18"});
+  if (withReplacement) {
+    const disposition = cutting.locator("details").filter({hasText:"Record rejected SIDE for order #1"});
+    await disposition.locator("summary").click();
+    await fill(disposition,{"Rejected quantity":"1","Rejected piece length (mm)":"850","Reason for rejected output":"Measured short"});
+  }
   await button(cutting,"Save bar measurements").click();
   await text("Measured output recorded.");
+  if (withReplacement) {
+    await text(/1 rejected at 850 mm/);
+    await go("Sign out");
+    await signIn("manager");
+    await go("Production");
+    await button(cutting,"Show batch material and measurements").click();
+    await button(cutting,"Review replacement stock").click();
+    await fill(cutting,{"Replacement reason":"Replace the short side"});
+    await button(cutting,"Reserve reviewed replacement stock").click();
+    await text("Replacement stock reserved.");
+    await go("Sign out");
+    await signIn("worker");
+    await go("Production");
+    await button(cutting,"Show batch material and measurements").click();
+    await fill(cutting,{"Order #1 SIDE quantity":"1","Order #1 SIDE measured length (mm)":"900",
+      "Reusable length (mm)":"5097","Scrap length (mm)":"0","Cutting losses (mm)":"3"});
+    await button(cutting,"Save bar measurements").click();
+    await text("Measured output recorded.");
+  }
   await page.waitForTimeout(1100);
   await button(cutting,"Complete work").click();
   await button(assemblyJob,"Start work").click();
@@ -215,7 +240,7 @@ async (page) => {
   await text(/INV-BROWSER.*1,750.00 outstanding/);
   const order = panel(/Fictional Frame Buyer/);
   await button(order,"Show cost summary").click();
-  await order.getByRole("row",{name:/^Material /}).getByRole("cell",{name:/361.20/}).waitFor();
+  await order.getByRole("row",{name:/^Material /}).getByRole("cell",{name:withReplacement ? /446.49/ : /361.20/}).waitFor();
   for (const component of ["Labour","Machine"])
     await order.getByRole("row",{name:new RegExp("^" + component + " ")}).getByRole("cell").nth(1).getByText(/₹[0-9,.]*[1-9]/).waitFor();
   await order.getByText(/Allocated to 1 delivered units/).waitFor();

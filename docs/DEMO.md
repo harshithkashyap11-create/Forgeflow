@@ -28,6 +28,8 @@ playwright-cli -s=forgeflow-faculty run-code --filename=frontend/verification/fa
 playwright-cli -s=forgeflow-faculty close
 ```
 
+To exercise a measured exception, start a fresh replay server and open `http://127.0.0.1:8080/?replacement` in the Playwright session before running the same script. The worker measures one 850 mm side as rejected. The manager reviews and reserves one compatible replacement, then the worker measures the accepted 900 mm replacement. The order's net material cost becomes ₹446.49.
+
 Restart the fictional demo before replaying the same fixture. `frontend/verification/receipt-reload.js` separately drops a committed warehouse receipt response and checks that a browser reload safely resubmits the original operation.
 
 ## Cut-to-length comparison

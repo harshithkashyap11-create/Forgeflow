@@ -5,8 +5,31 @@ SET SERVEROUTPUT ON
 DECLARE
   n NUMBER;
 BEGIN
-  SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 29;
-  IF n <> 29 THEN RAISE_APPLICATION_ERROR(-20101, 'Expected schema versions 1 through 29'); END IF;
+  SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 30;
+  IF n <> 30 THEN RAISE_APPLICATION_ERROR(-20101, 'Expected schema versions 1 through 30'); END IF;
+  SELECT COUNT(*) INTO n FROM routed_batch_cuts c JOIN routed_bar_measurements m
+    ON m.batch_id=c.batch_id AND m.stock_id=c.stock_id
+    LEFT JOIN routed_measured_cuts a ON a.batch_id=c.batch_id AND a.stock_id=c.stock_id
+      AND a.order_id=c.order_id AND a.component_code=c.component_code
+    WHERE (a.batch_id IS NOT NULL AND a.length_mm<>c.length_mm)
+      OR c.quantity <> COALESCE(a.quantity,0)+(SELECT COALESCE(SUM(r.quantity),0) FROM routed_rejected_cuts r
+        WHERE r.batch_id=c.batch_id AND r.stock_id=c.stock_id AND r.order_id=c.order_id AND r.component_code=c.component_code);
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20151, 'Measured cut dispositions do not conserve planned pieces'); END IF;
+  SELECT COUNT(*) INTO n FROM routed_bar_measurements m
+    WHERE m.scrap_mm < (SELECT COALESCE(SUM(r.length_mm*r.quantity),0) FROM routed_rejected_cuts r
+      WHERE r.batch_id=m.batch_id AND r.stock_id=m.stock_id);
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20152, 'Rejected cut lengths exceed recorded scrap'); END IF;
+  SELECT COUNT(*) INTO n FROM (
+    SELECT c.batch_id,c.order_id,c.component_code,
+      SUM(CASE WHEN b.replacement_plan_id IS NULL THEN c.quantity ELSE 0 END) AS required_pieces,
+      SUM(COALESCE(a.quantity,0)) AS accepted_pieces
+    FROM routed_batch_cuts c JOIN routed_batch_bars b ON b.batch_id=c.batch_id AND b.stock_id=c.stock_id
+    JOIN routed_batches x ON x.id=b.batch_id
+    LEFT JOIN routed_measured_cuts a ON a.batch_id=c.batch_id AND a.stock_id=c.stock_id
+      AND a.order_id=c.order_id AND a.component_code=c.component_code
+    WHERE x.material_status='CONSUMED' GROUP BY c.batch_id,c.order_id,c.component_code
+  ) WHERE required_pieces<>accepted_pieces;
+  IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20153, 'Consumed routed batches have outstanding or duplicate output'); END IF;
   SELECT COUNT(*) INTO n FROM stock_returns r JOIN stock_units s ON s.id=r.stock_id
     WHERE s.status <> 'AVAILABLE' OR s.parent_id IS NOT NULL;
   IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20102, 'A returned unit is not an available original receipt'); END IF;

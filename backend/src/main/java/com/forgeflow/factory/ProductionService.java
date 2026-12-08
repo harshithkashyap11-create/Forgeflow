@@ -170,7 +170,7 @@ class ProductionService {
     RoutedProduction.MaterialWork materialWork(String user, long id) {
         var job = store.job(id);
         var actor = store.access.actor(user);
-        actor.require(actor.employeeId() == job.employeeId() || actor.manager());
+        actor.require(canMeasure(actor,job));
         var context = routed.context(job.workOrder());
         state(context != null && context.skill().equals("CUTTING"), "This is not a routed cutting job.");
         return routed.materialWork(context);
@@ -181,10 +181,16 @@ class ProductionService {
         store.lock.lockFactory();
         var job = store.job(id);
         var actor = store.access.actor(user);
-        actor.require(actor.employeeId() == job.employeeId());
+        actor.require(canMeasure(actor,job));
         var context = routed.context(job.workOrder());
-        state(context != null && "IN_PROGRESS".equals(job.status()), "Start this cutting job before measuring output.");
-        return routed.recordMeasurement(user,context,stockId,input);
+        state(context != null, "This is not a routed cutting job.");
+        return routed.recordMeasurement(user,context,stockId,input,"IN_PROGRESS".equals(job.status()));
+    }
+
+    private boolean canMeasure(com.forgeflow.auth.FactoryAccess.Actor actor, Job job) {
+        return actor.employeeId()==job.employeeId() || actor.manager() || (actor.cutting() &&
+            store.jdbc.queryForObject("SELECT COUNT(*) FROM employees WHERE id=? AND department='Cutting'",
+                Integer.class,job.employeeId())==1);
     }
 
     private void requireCuttingEmployee(long employeeId) {

@@ -35,10 +35,11 @@ Run SQL*Plus or SQLcl **from the project's database directory** with the applica
 | 27 | Additional machine capabilities and a compatibility view for legacy machines |
 | 28 | Versioned immutable inputs for newly saved Sandbox scenarios |
 | 29 | Assignment execution event instants with an audit index |
+| 30 | Measured rejected cuts and replacement plans linked to original batch bars |
 
 For an empty schema run `@install.sql`. It adds the one factory lock row and records the applied versions in `forgeflow_schema_history`. The optional `@demo.sql` adds known fictional passwords and records. Use it only immediately after a disposable install.
 
-For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 29). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
+For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 30). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
 
 Verify with:
 
@@ -100,3 +101,5 @@ See [Oracle integration verification](ORACLE_VERIFICATION.md) for isolated fresh
 For an installed v27 database, stop ForgeFlow writers and back up the schema, then run `@upgrade-from-v27.sql`. The migration creates `factory_scenario_inputs` and leaves historical scenario rows untouched. There is no backfill because their original planning inputs were not recorded. Oracle commits the DDL independently. If the migration stops after the table is created, review the applied DDL and recover using the operator backup before retrying. The disposable upgrade witness is `@verification/check-v27-upgrade.sql` and expects its own v27 schema.
 
 For a v28 schema, run `@upgrade-from-v28.sql` with the application stopped. Historical wall-clock audit rows retain their original values. New production events also capture the epoch instant.
+
+For v29, apply `@upgrade-from-v29.sql` with writers stopped. Earlier measured bars retain their original scrap and output rows. New rejects have their own dispositions. Their measured length contributes to the aggregate scrap used by reconciliation.

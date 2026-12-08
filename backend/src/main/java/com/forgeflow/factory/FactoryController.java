@@ -33,11 +33,13 @@ class FactoryController {
     private final ShopFloorReports reports;
     private final ExecutiveReport executive;
     private final OrderCostComparison costComparison;
+    private final RoutedReplacements replacements;
 
     FactoryController(FactoryStore store, OrdersService orders, InventoryPlanningService inventory,
-                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement, Fulfilment fulfilment, Billing billing, FactorySandbox sandbox, ShopFloorReports reports, ExecutiveReport executive, OrderCostComparison costComparison) {
+                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement, Fulfilment fulfilment, Billing billing, FactorySandbox sandbox, ShopFloorReports reports, ExecutiveReport executive, OrderCostComparison costComparison, RoutedReplacements replacements) {
         this.executive = executive;
         this.costComparison = costComparison;
+        this.replacements = replacements;
         this.reports = reports;
         this.sandbox = sandbox;
         this.billing = billing;
@@ -450,6 +452,16 @@ class FactoryController {
     RoutedProduction.Measurement measureJobMaterial(Principal principal, @PathVariable long id, @PathVariable long stockId,
                                                      @RequestBody RoutedProduction.Measurement input) {
         return production.measure(principal.getName(),id,stockId,input);
+    }
+
+    @GetMapping("/routed-batches/{id}/replacement")
+    RoutedReplacements.Review replacementReview(Principal principal, @PathVariable long id) {
+        return replacements.preview(principal.getName(),id);
+    }
+
+    @PostMapping("/routed-batches/{id}/replacement")
+    RoutedReplacements.Plan approveReplacement(Principal principal, @PathVariable long id, @RequestBody RoutedReplacements.Approval input) {
+        return replacements.approve(principal.getName(),id,input);
     }
 
     @GetMapping("/schedules")

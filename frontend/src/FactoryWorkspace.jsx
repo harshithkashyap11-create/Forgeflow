@@ -589,7 +589,7 @@ export default function FactoryWorkspace({ auth, request }) {
         {(job.employeeId === auth.employeeId || auth.factoryManager || (canPlan && job.skill === "CUTTING")) &&
           <ShopFloorReport request={request} auth={auth} job={job} Field={Field} Form={Form} />}
         {job.operation && <p>Routed operation {job.operation} · {job.skill}</p>}
-        {job.operation && job.skill === "CUTTING" && (job.employeeId === auth.employeeId || auth.factoryManager) &&
+        {job.operation && job.skill === "CUTTING" && (job.employeeId === auth.employeeId || canPlan) &&
           <RoutedMaterial request={request} job={job} auth={auth} Field={Field} Form={Form} />}
         {instructions[job.id] && <ul className="factory-list">{instructions[job.id].map((row) =>
           <li key={`${row.stockId}:${row.orderId}`}>
