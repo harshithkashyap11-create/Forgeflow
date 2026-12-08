@@ -63,13 +63,10 @@ class RoutedProduction {
             assignments.create(new AssignmentRequest(code, placement.employeeId(), placement.machineId(),
                 placement.start(), placement.end()), username);
         }
-        var batchCutting = details.values().stream().flatMap(order -> order.operations().stream()
-            .filter(step -> step.skill().equals("CUTTING")).map(step -> order.id() + "/" + step.code())).toList();
+        var batchCutting = RoutedOperationDependencies.cuttingKeys(details.values());
         for (var order : details.values()) for (var operation : order.operations()) {
-            String code = placementByCode.get(order.id() + "/" + operation.code());
-            var dependencies = new java.util.LinkedHashSet<String>();
-            operation.dependsOn().forEach(predecessor -> dependencies.add(order.id() + "/" + predecessor));
-            if (!operation.skill().equals("CUTTING")) dependencies.addAll(batchCutting);
+            String code = placementByCode.get(RoutedOperationDependencies.key(order.id(), operation.code()));
+            var dependencies = RoutedOperationDependencies.predecessors(order.id(), operation, batchCutting);
             for (String predecessor : dependencies)
                 store.jdbc.update("INSERT INTO routed_job_dependencies (work_order,predecessor) VALUES (?,?)",
                     code, placementByCode.get(predecessor));

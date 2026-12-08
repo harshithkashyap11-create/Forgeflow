@@ -28,6 +28,27 @@ class ProductCatalogueTest {
             .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.code == 'CYCLE')]").isEmpty());
     }
 
+    @Test void rejectsUnsupportedCuttingPredecessorsAndMissingCutting() throws Exception {
+        var component = Map.of("code", "SIDE", "material", "AL-30", "grade", "6063", "profile", "30 MM TUBE",
+            "lengthMm", 900, "quantity", 1, "materialCostPerMeter", "100.00");
+        jdbc.update("INSERT INTO factory_skills (code) VALUES (?)", "ROUTE-PREP");
+        var prep = Map.of("code", "PREP", "skill", "ROUTE-PREP", "minutesPerUnit", 5, "dependsOn", List.of());
+        var cut = Map.of("code", "CUT", "skill", "CUTTING", "minutesPerUnit", 8, "dependsOn", List.of("PREP"));
+        var unknown = Map.of("code", "CUT", "skill", "CUTTING", "minutesPerUnit", 8, "dependsOn", List.of("MISSING"));
+        long version = jdbc.queryForObject("SELECT planning_version FROM factory_planning_state WHERE factory_id=1", Long.class);
+        long audits = jdbc.queryForObject("SELECT COUNT(*) FROM factory_audit", Long.class);
+        for (var route : List.of(List.of(prep, cut), List.of(prep), List.of(unknown))) {
+            send("manager", "/products", Map.of("code", "UNSUPPORTED-ROUTE", "name", "Unsupported route",
+                "components", List.of(component), "operations", route)).andExpect(status().isBadRequest());
+        }
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM products WHERE code='UNSUPPORTED-ROUTE'", Long.class)).isZero();
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+            "SELECT planning_version FROM factory_planning_state WHERE factory_id=1", Long.class)).isEqualTo(version);
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM factory_audit", Long.class))
+            .isEqualTo(audits);
+    }
+
     @Test void keepsPriorRevisionsAfterPublishingAnAmendment() throws Exception {
         var first = publish("FRAME", "Initial frame", List.of()).andExpect(status().isCreated())
             .andExpect(jsonPath("$.revision").value(1)).andReturn();
@@ -153,6 +174,33 @@ class ProductCatalogueTest {
             .andExpect(status().isOk()).andExpect(jsonPath("$.revenue").value(2000))
             .andExpect(jsonPath("$.receivables").value(1250)).andExpect(jsonPath("$.material.INPUT_MM").value(6000));
 
+    }
+
+    @Test void keepsLegacyRevisionAndAcceptedQuoteReadableButExplainsPlanningBlock() throws Exception {
+        long revision = id(publish("LEGACY-ROUTE", "Legacy route", List.of()).andExpect(status().isCreated()));
+        var enquiry = Map.of("customer", "Legacy fixture", "quantity", 1, "productRevision", revision,
+            "deliveryDate", "2036-01-19");
+        long order = id(send("sales", "/product-enquiries", enquiry).andExpect(status().isCreated()));
+        send("sales", "/product-enquiries/" + order + "/quotes", Map.of("price", "5000.00",
+            "otherDirectCost", "25.00", "validUntil", "2036-01-10")).andExpect(status().isCreated());
+        send("manager", "/product-enquiries/" + order + "/quotes/1/approve", Map.of()).andExpect(status().isOk());
+        send("sales", "/product-enquiries/" + order + "/quotes/1/accept", Map.of()).andExpect(status().isOk());
+
+        jdbc.update("INSERT INTO factory_skills (code) VALUES ('LEGACY-PREP')");
+        jdbc.update("UPDATE product_operations SET skill_code='LEGACY-PREP' WHERE revision_id=? AND operation_code='CUT'", revision);
+        mvc.perform(get("/api/v1/factory/product-enquiries/" + order).with(httpBasic("sales", "forgeflow-demo")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.productRevision").value(revision))
+            .andExpect(jsonPath("$.quotations[0].status").value("ACCEPTED"));
+        send("sales", "/product-enquiries", enquiry).andExpect(status().isConflict());
+        var request = Map.of("priority", List.of(order), "capacityMinutes", 120, "kerfMm", 3,
+            "start", "2036-01-06T09:00:00", "end", "2036-01-06T18:00:00");
+        send("manager", "/order-selection", request).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.assessment.feasible").value(false))
+            .andExpect(jsonPath("$.assessment.schedule").isEmpty())
+            .andExpect(jsonPath("$.assessment.issues", org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.containsString("cannot depend on CUT"))));
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+            "SELECT status FROM product_quotations WHERE order_id=? AND quote_version=1", String.class, order))
+            .isEqualTo("ACCEPTED");
     }
 
     @Test void sandboxKeepsThePlanningVersionAndOperationalTablesUnchanged() throws Exception {

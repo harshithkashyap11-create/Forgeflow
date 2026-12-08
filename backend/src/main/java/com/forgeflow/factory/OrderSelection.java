@@ -255,10 +255,15 @@ class OrderSelection {
             issues.add("The selection and existing product commitments exceed the 200-operation evaluation budget.");
             return;
         }
-        if (group.stream().anyMatch(order -> order.operations().stream().noneMatch(step -> step.skill().equals("CUTTING")))) {
-            issues.add("Each routed product must include a cutting operation to reconcile its material.");
-            return;
+        boolean unsupportedRoute = false;
+        for (var order : group) {
+            String problem = RoutedOperationDependencies.problem(order.operations());
+            if (problem != null) {
+                issues.add("Order " + order.id() + ". " + problem + " Use a corrected product revision.");
+                unsupportedRoute = true;
+            }
         }
+        if (unsupportedRoute) return;
         var employees = new ArrayList<>(store.planningEmployees(calendar, input.start(), input.end(), false));
         if (overrides.additionalShift() != null) {
             var shift = overrides.additionalShift();
@@ -281,13 +286,13 @@ class OrderSelection {
         }, time.instant(input.end()).getEpochSecond(), time.instant(input.start()).getEpochSecond()));
         var holidays = calendar.holidays();
         record Step(ProductEnquiries.Detail order, ProductCatalogue.Operation operation) {
-            String code() { return order.id() + "/" + operation.code(); }
-            boolean cutting() { return operation.skill().equals("CUTTING"); }
+            String code() { return RoutedOperationDependencies.key(order.id(), operation.code()); }
+            boolean cutting() { return RoutedOperationDependencies.cutting(operation); }
         }
         var route = group.stream().sorted(Comparator.comparing(ProductEnquiries.Detail::deliveryDate))
             .flatMap(order -> order.operations().stream().map(operation -> new Step(order, operation)))
             .sorted(Comparator.comparing(step -> !step.cutting())).toList();
-        var batchCutting = route.stream().filter(Step::cutting).map(Step::code).toList();
+        var batchCutting = RoutedOperationDependencies.cuttingKeys(group);
         Map<String, LocalDateTime> after = new HashMap<>();
         for (var step : route) {
             var order = step.order();
@@ -296,9 +301,7 @@ class OrderSelection {
             var deadline = order.deliveryDate().plusDays(1).atStartOfDay();
             var end = deadline.isBefore(input.end()) ? deadline : input.end();
             var start = input.start();
-            var dependencies = new java.util.LinkedHashSet<String>();
-            operation.dependsOn().forEach(predecessor -> dependencies.add(order.id() + "/" + predecessor));
-            if (!step.cutting()) dependencies.addAll(batchCutting);
+            var dependencies = RoutedOperationDependencies.predecessors(order.id(), operation, batchCutting);
             if (!after.keySet().containsAll(dependencies)) {
                 issues.add(code + " has an unscheduled predecessor.");
                 continue;

@@ -47,7 +47,7 @@ This checklist maps faculty specification sections 3–61 and examiner Sections 
 | FF-AUDIT-015 | Partial | Fictional browser roles and the packaged demo entry point exercised. Comprehensive responsive, keyboard and assistive-technology coverage remains open. |
 | FF-AUDIT-016 | Partial | ER, operations, API, cost, benchmark, test and syllabus guides tracked. Real operating data and independent production recovery remain open. |
 
-## Final checks
+## Historical baseline checks at c6a69cf
 
 | Check | Observed result |
 | --- | --- |
@@ -57,6 +57,8 @@ This checklist maps faculty specification sections 3–61 and examiner Sections 
 | Chromium | Routed workflow passed. Two orders share one bar, a logged machine outage is repaired, the downstream dependency is enforced, and the partial invoice leaves ₹1,750 outstanding |
 | Oracle DDL and recovery | Fresh v27, all supported upgrade entry points, separate logical restore of 72 tables and 312 rows, and SQL reconciliation |
 | Academic evidence | Both ER diagrams parse, and algorithm, concurrency and indexed Oracle query fixtures were executed |
+
+See the [checkpoint record](CHECKPOINTS.md) for results executed during subsequent milestones.
 
 ## Cross-cutting evidence
 

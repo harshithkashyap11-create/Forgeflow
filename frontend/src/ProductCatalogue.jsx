@@ -91,6 +91,7 @@ export default function ProductCatalogue({ request, canPublish, products, refres
         <button type="button" className="btn secondary-btn" disabled={components.length === 100}
           onClick={() => setComponents([...components, blankComponent])}>Add component</button>
         <h3>Manufacturing operations</h3>
+        <p>Include at least one CUTTING operation. Use only cutting predecessors for cutting operations. Downstream operations wait for the batch's cutting and material reconciliation.</p>
         {operations.map((row, index) => <fieldset key={index} className="factory-fields">
           <legend>Operation {index + 1}</legend>
           {[

@@ -69,7 +69,8 @@ async (page) => {
   await go("Add supplier specification");
   await page.getByLabel("Product enquiry or order",{exact:true}).selectOption("1");
   await go("Check compatible stock");
-  await text(/Verified sufficient for this order/);
+  await text("Current compatible stock did not pass the packing check. Suggested replenishment follows.");
+  await text(/AL-30 · 6063 · 30 MM TUBE · 1 × 6000 mm · Verified sufficient/);
   await fill(page,{"Units":"2","Expected delivery date":"2036-01-06"});
   await go("Request purchase");
   await go("Approve purchase");
@@ -81,9 +82,14 @@ async (page) => {
   await fill(page,{"Supplier lot reference":"LOT-BROWSER","Accepted units":"2","Rejected units":"0","Inspection notes":"Matched grade and profile","Stock location":"Rack A"});
   await go("Record inspected delivery");
   await text("Delivery recorded.");
+  await text(/2 of 2 accepted/);
 
   await go("Sign out");
   await signIn("manager");
+  await go("Procurement");
+  await page.getByLabel("Product enquiry or order",{exact:true}).selectOption("1");
+  await go("Check compatible stock");
+  await text("Unreserved compatible stock can satisfy this order.");
   await go("Order selection");
   await page.getByLabel(/Fictional Frame Buyer/).check();
   await page.getByLabel(/Fictional Annex Buyer/).check();

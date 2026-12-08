@@ -1,0 +1,22 @@
+# ForgeFlow delivery checkpoints
+
+Starting point: `c6a69cf1aa133ca4bf2681abb42709fed441f0f5` on `main`. Delivery branch: `codex/forgeflow-complete-improvements`. Historical results are recorded in the [Oracle guide](ORACLE_VERIFICATION.md), [acceptance checklist](COMPLETION_CHECKLIST.md) and [benchmark report](BENCHMARK_REPORT.md).
+
+| Package | Starting point and owning path | Delivery criterion | State |
+| --- | --- | --- | --- |
+| 1 · Product route | Catalogue checks the graph; planner adds implicit shared cutting prerequisites. `ProductCatalogue`, `OrderSelection`, `RoutedProduction` | Enforce the cut-first contract and preserve historical routes and existing execution | Verified on H2, Oracle and Chromium |
+| 2 · Authorization | Account sessions, departmental checks and existing specialist APIs. `FactoryAccess`, `AccountAdministration` and factory controllers | Exercise critical allowed and denied operations, side effects, scope and session revocation | Verified targeted matrix on H2 |
+| 3 · Faculty evidence | Script and guide use ambiguous procurement wording. `frontend/verification/faculty-workflow.js` | Show stock shortfall, inspected receipt and the updated stock result; reconcile historical claims | Verified in packaged Chromium replay |
+| 4 · Cut exceptions | Exact planned measurements required. `RoutedProduction`, `RoutedMaterial.jsx` | Record rejected output, reconcile stock and route exactly the outstanding replacement | Open; depends on routed production and stock accounting |
+| 5 · Order changes | Quote cancellation and shipment release exist. `OrdersService`, routed commitments and billing | Atomically cancel reviewed unstarted work and explicitly close settled orders | Open; coordinate lifecycle and reservations |
+| 6 · Quality states | Quantity ledgers discriminate rework, aggregate status can say rejected. `Fulfilment`, `FulfilmentPanel.jsx` | Distinguish each actionable stage including final rejection through reinspection and partial shipment | Open; depends on quality quantities |
+| 7 · Operational timing | Execution clocks and active exclusions exist. `ProductionService`, `FactoryTime` | Enforce early start policy, expose actual times and test overruns and repair | Open; depends on scheduling and controlled fixtures |
+| 8 · Selection explanation | Review captures aggregate models and placement. `OrderSelection`, `OrderSelection.jsx` | Expose inputs, postponement reasons, current version and outcome limits | Open; coordinate with package 11 |
+| 9 · Order costs | Quotes capture estimates and ledger records actual entries. `OrdersService`, `ExecutiveReport` | Compare compatible bases, preserve rounding and explain report periods | Open; depends on cost policy and shipped quantities |
+| 10 · Sandbox replay | Saves assumptions and results. `FactorySandbox`, `Sandbox.jsx` | Replay a complete immutable versioned snapshot after live data changes | Open; depends on input contract and decision engines |
+| 11 · Alternatives and evidence | Bounded algorithm fixtures and Sandbox comparisons. `OrderSelection`, `FactorySandbox`, `AcademicBenchmarkTest` | Find feasible alternatives to a failed aggregate winner and independently check outcomes | Open; coordinate with package 8 |
+| 12 · Recovery and workload | Oracle Free Lite verified a logical restore. `database/verification`, `OPERATIONS.md` | Repeat isolated reconciliation and measure representative reads, reports and lock contention | Open; full-distribution recovery depends on tooling |
+
+## Milestone 1 verification
+
+Executed on 8 December 2026 with JDK 21 and Node 22. The default backend suite discovered 130 tests, passed 116 and skipped 14 Oracle-only cases. The isolated Oracle Free Lite run passed all 14 opt-in cases after a fresh v27 install. Reconciliation passed again after the Java suite. The frontend production build and the packaged Chromium faculty replay passed. The replay showed that Order #1 needed one 6,000 mm bar, recorded two inspected units including a spare and then showed stock sufficiency. The replay also verified shared cutting, repair, predecessor protection and partial billing. Historical upgrade and logical recovery results remain in the Oracle guide.

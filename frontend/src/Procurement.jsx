@@ -89,10 +89,13 @@ export default function Procurement({ request, auth, Field, Form, currency }) {
         <Field label="Saw kerf (mm)" name="kerfMm" type="number" min="0" max="999999" value="3" />
       </Form>}
       {shortages && (shortages.length === 0 ? <p>Unreserved compatible stock can satisfy this order.</p> :
-        <ul className="factory-list">{shortages.map((row) => <li key={`${row.material}/${row.grade}/${row.profile}`}>
-          {row.material} · {row.grade} · {row.profile}
-          {row.units != null && ` · ${row.units} × ${row.stockLengthMm} mm`} · {row.finding}
-        </li>)}</ul>)}
+        <div>
+          <p>Current compatible stock did not pass the packing check. Suggested replenishment follows.</p>
+          <ul className="factory-list">{shortages.map((row) => <li key={`${row.material}/${row.grade}/${row.profile}`}>
+            {row.material} · {row.grade} · {row.profile}
+            {row.units != null && ` · ${row.units} × ${row.stockLengthMm} mm`} · {row.finding}
+          </li>)}</ul>
+        </div>)}
       {activeSpecs.length > 0 && <form onSubmit={(event) => {
         event.preventDefault();
         const date = new FormData(event.currentTarget).get("expectedDate");
