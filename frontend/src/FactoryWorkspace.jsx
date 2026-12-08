@@ -375,9 +375,9 @@ export default function FactoryWorkspace({ auth, request }) {
       </Panel>}
       {!data.orders.length && <p>No orders recorded.</p>}
       {data.orders.map((order) => <Panel title={rowTitle(order)} key={order.id}>
-        {order.productEnquiry ? <p>{order.quantity} products</p> :
-          <p>{order.material} · {order.quantity} × {order.lengthMm} mm · <strong>{status(order.status)}</strong>
-          {order.dispatchRef && ` · Dispatch ${order.dispatchRef}`}</p>}
+        <p>{order.productEnquiry ? `${order.quantity} products` : `${order.material} · ${order.quantity} × ${order.lengthMm} mm`}
+          {" · "}<strong>{status(order.status === "DISPATCHED" ? order.status : order.qualityState ?? order.status)}</strong>
+          {order.dispatchRef && ` · Dispatch ${order.dispatchRef}`}</p>
         {order.sellingPrice != null && <p>Quote {amount(order.sellingPrice)} · Estimated cost {amount(order.quotedCost)}</p>}
         {order.productEnquiry && <>
           <Action busy={pending} onClick={() => run(() => productDetails(order.id))}>Show product and quotations</Action>

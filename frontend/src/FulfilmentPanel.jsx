@@ -32,7 +32,8 @@ export default function FulfilmentPanel({ request, orderId, auth, Field, Form, r
       onClick={() => run(() => request(`/factory/orders/${orderId}/fulfilment`))}>Show inspection and shipments</button>
     {message && <p className="notice" role={message.error ? "alert" : "status"}>{message.error || message.notice}</p>}
     {data && <>
-      <p>{data.accepted} accepted · {data.rejected} rejected · {data.needsRework} pending rework · {data.readyToReinspect} ready for re-inspection</p>
+      <p><strong>{data.qualityState.toLowerCase().replaceAll("_", " ")}</strong></p>
+      <p>{data.uninspected} awaiting initial inspection · {data.accepted} accepted · {data.rejected} rejected · {data.needsRework} pending rework · {data.readyToReinspect} ready for re-inspection</p>
       <p>{data.availableToShip} available to reserve · {data.shipped} shipped · {data.delivered} delivered · {data.ordered - data.delivered} still due</p>
       {auth.canInspect && data.criteria.length > 0 && (data.uninspected > 0 || data.readyToReinspect > 0) &&
         <Form label="Record inspection quantities" busy={pending} onSave={(v) => submit("/quality", {

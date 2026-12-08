@@ -63,7 +63,9 @@ class FactoryController {
         var productOrderIds = commercial ? new java.util.HashSet<>(
             store.jdbc.queryForList("SELECT order_id FROM product_order_specs", Long.class)) : java.util.Set.<Long>of();
         var plans = planning || management ? store.plans() : List.<PlanView>of();
-        return Map.of("zone", store.zone(), "operatingContext", store.profile.operatingContext(), "orders", orderRows.stream().map(order -> visibleOrder(order, commercial, productOrderIds.contains(order.id()))).toList(),
+        var quality = orderRows.isEmpty() ? Map.<Long, Fulfilment.QualityState>of() : fulfilment.workspaceQuality();
+        return Map.of("zone", store.zone(), "operatingContext", store.profile.operatingContext(), "orders", orderRows.stream()
+                .map(order -> visibleOrder(order, commercial, productOrderIds.contains(order.id()), quality.get(order.id()))).toList(),
             "plans", plans,
             "stock", planning || actor.operations("Inventory") || management ? store.stock().stream()
                 .map(unit -> visibleStock(unit, actor.operations("Inventory") || management)).toList() : List.of(),
@@ -71,23 +73,22 @@ class FactoryController {
                 "SELECT kind,resource_id,reason FROM resource_disruptions ORDER BY kind,resource_id") : List.of());
     }
 
-    private Object visibleOrder(Order order, boolean commercial, boolean productEnquiry) {
+    private Object visibleOrder(Order order, boolean commercial, boolean productEnquiry, Fulfilment.QualityState quality) {
+        var view = new java.util.LinkedHashMap<String, Object>();
+        view.put("id", order.id());
+        view.put("customer", order.customer());
+        view.put("material", order.material());
+        view.put("lengthMm", order.lengthMm());
+        view.put("quantity", order.quantity());
+        view.put("status", quality != null && quality.open() && order.status().equals("REJECTED") ? "PRODUCED" : order.status());
+        if (quality != null) view.put("qualityState", quality);
         if (commercial) {
-            if (!productEnquiry) return order;
-            var view = new java.util.LinkedHashMap<String, Object>();
-            view.put("id", order.id());
-            view.put("customer", order.customer());
-            view.put("material", order.material());
-            view.put("lengthMm", order.lengthMm());
-            view.put("quantity", order.quantity());
-            view.put("status", order.status());
             view.put("sellingPrice", order.sellingPrice());
             view.put("quotedCost", order.quotedCost());
-            view.put("productEnquiry", true);
-            return view;
+            if (productEnquiry) view.put("productEnquiry", true);
+            else view.put("dispatchRef", order.dispatchRef());
         }
-        return Map.of("id", order.id(), "customer", order.customer(), "material", order.material(),
-            "lengthMm", order.lengthMm(), "quantity", order.quantity(), "status", order.status());
+        return view;
     }
 
     private Object visibleStock(Stock stock, boolean costing) {

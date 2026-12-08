@@ -162,9 +162,11 @@ async (page) => {
     "Defect reason":"Corner fitting","Inspection notes":"One unit passed"});
   await go("Record inspection quantities");
   await text("Inspection recorded.");
+  await text("rework pending");
   await fill(page,{"Reworked units":"1","Rework notes":"Aligned the corner"});
   await go("Record rework completion");
   await text("Rework completed. Units are ready for re-inspection.");
+  await text("ready for reinspection");
   await fill(page,{"Accepted quantity":"1","Rejected quantity":"0","Rework quantity":"0","Inspection notes":"Reworked unit passed"});
   await go("Record inspection quantities");
   await text(/2 accepted · 0 rejected/);
