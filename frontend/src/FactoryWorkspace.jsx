@@ -200,7 +200,7 @@ export default function FactoryWorkspace({ auth, request }) {
     [sales || canPlan || management || shipping || auth.canViewFinance || auth.canInspect, "Orders"],
     [receiving || canPlan || management, "Stock"],
     [sales || canPlan || management, "Products"],
-    [auth.factoryManager, "Order selection"],
+    [auth.factoryManager || auth.department === "Sales", "Order selection"],
     [auth.canProcure || receiving, "Procurement"],
     [canPlan || management, "Plans"],
     [true, "Production"],
@@ -427,7 +427,7 @@ export default function FactoryWorkspace({ auth, request }) {
 
     {data && tab === "Products" && <ProductCatalogue request={request} canPublish={auth.factoryManager} products={products} refreshProducts={refreshProducts} />}
 
-    {data && tab === "Order selection" && <OrderSelection request={request}
+    {data && tab === "Order selection" && <OrderSelection request={request} canPublish={auth.factoryManager}
       orders={data.orders.filter((order) => order.productEnquiry && order.status === "QUOTED")} currency={currency} Field={Field} onPublished={load} />}
 
     {data && tab === "Procurement" && <Procurement request={request} auth={auth} Field={Field} Form={Form} currency={currency} />}

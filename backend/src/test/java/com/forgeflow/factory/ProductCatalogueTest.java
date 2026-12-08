@@ -203,6 +203,68 @@ class ProductCatalogueTest {
             .isEqualTo("ACCEPTED");
     }
 
+    @Test void fallsBackToAVerifiedOrderSetAndMarksTheReviewStale() throws Exception {
+        long impossible = acceptedCandidate("ALT-MISSING", "UNAVAILABLE-ALT-MAT", "9000.00");
+        long possible = acceptedCandidate("ALT-READY", "AVAILABLE-ALT-MAT", "3000.00");
+        send("inventory", "/stock", Map.of("material", "AVAILABLE-ALT-MAT", "origin", "ALT-LOT", "lengthMm", 1000,
+            "units", 1, "unitCost", "100.00", "receiptReference", "ALT-RECEIPT", "grade", "6063", "profile", "30 MM TUBE"))
+            .andExpect(status().isCreated());
+        var request = Map.of("priority", List.of(impossible, possible), "capacityMinutes", 8, "kerfMm", 3,
+            "start", "2036-01-08T09:00:00", "end", "2036-01-08T18:00:00");
+        long review = id(send("manager", "/order-selection", request).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.assessment.knapsack.orderIds[0]").value(impossible))
+            .andExpect(jsonPath("$.assessment.selectedOrderIds[0]").value(possible))
+            .andExpect(jsonPath("$.assessment.alternatives[0].outcome").value("PROVEN_INFEASIBLE"))
+            .andExpect(jsonPath("$.assessment.alternatives[0].checks[0].status").value("PROVEN_INFEASIBLE"))
+            .andExpect(jsonPath("$.assessment.feasible").value(true))
+            .andExpect(jsonPath("$.stale").value(false)));
+        mvc.perform(get("/api/v1/factory/order-selection/" + review).with(httpBasic("sales", "forgeflow-demo")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.assessment.selectedOrderIds[0]").value(possible))
+            .andExpect(jsonPath("$.assessment.schedule").isEmpty());
+        send("inventory", "/stock", Map.of("material", "UNAVAILABLE-ALT-MAT", "origin", "ALT-LOT-2", "lengthMm", 1000,
+            "units", 1, "unitCost", "100.00", "receiptReference", "ALT-RECEIPT-2", "grade", "6063", "profile", "30 MM TUBE"))
+            .andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/factory/order-selection/" + review).with(httpBasic("manager", "forgeflow-demo")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.stale").value(true));
+        send("manager", "/order-selection/" + review + "/approve", Map.of()).andExpect(status().isConflict());
+        var refreshed = send("manager", "/order-selection", request).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.assessment.selectedOrderIds[0]").value(impossible));
+        send("manager", "/order-selection/" + id(refreshed) + "/approve", Map.of()).andExpect(status().isOk());
+    }
+
+    @Test void explainsDeadlineAndResourceChecksIndependentlyOfStock() throws Exception {
+        long order = acceptedCandidate("ALT-DEADLINE", "DEADLINE-MAT", "3000.00");
+        send("inventory", "/stock", Map.of("material", "DEADLINE-MAT", "origin", "DEADLINE-LOT", "lengthMm", 1000,
+            "units", 1, "unitCost", "100.00", "receiptReference", "DEADLINE-RECEIPT", "grade", "6063", "profile", "30 MM TUBE"))
+            .andExpect(status().isCreated());
+        var request = new java.util.HashMap<String, Object>(Map.of("priority", List.of(order), "capacityMinutes", 8, "kerfMm", 3,
+            "start", "2036-01-20T09:00:00", "end", "2036-01-20T18:00:00"));
+        send("manager", "/order-selection", request).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.assessment.alternatives[0].checks[0].status").value("GREEDY_FEASIBLE"))
+            .andExpect(jsonPath("$.assessment.alternatives[0].checks[1].stage").value("DEADLINE"))
+            .andExpect(jsonPath("$.assessment.alternatives[0].outcome").value("PROVEN_INFEASIBLE"));
+        request.put("start", "2036-01-06T20:00:00");
+        request.put("end", "2036-01-06T21:00:00");
+        send("manager", "/order-selection", request).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.assessment.alternatives[0].checks[1].stage").value("SCHEDULE"))
+            .andExpect(jsonPath("$.assessment.alternatives[0].outcome").value("UNKNOWN"));
+    }
+
+    private long acceptedCandidate(String code, String material, String price) throws Exception {
+        var component = Map.of("code", "PART", "material", material, "grade", "6063", "profile", "30 MM TUBE",
+            "lengthMm", 900, "quantity", 1, "materialCostPerMeter", "100.00");
+        var cut = Map.of("code", "CUT", "skill", "CUTTING", "minutesPerUnit", 8, "dependsOn", List.of());
+        long revision = id(send("manager", "/products", Map.of("code", code, "name", code,
+            "components", List.of(component), "operations", List.of(cut))).andExpect(status().isCreated()));
+        long order = id(send("sales", "/product-enquiries", Map.of("customer", code, "quantity", 1,
+            "productRevision", revision, "deliveryDate", "2036-01-19")).andExpect(status().isCreated()));
+        send("sales", "/product-enquiries/" + order + "/quotes", Map.of("price", price,
+            "otherDirectCost", "25.00", "validUntil", "2036-01-10")).andExpect(status().isCreated());
+        send("manager", "/product-enquiries/" + order + "/quotes/1/approve", Map.of()).andExpect(status().isOk());
+        send("sales", "/product-enquiries/" + order + "/quotes/1/accept", Map.of()).andExpect(status().isOk());
+        return order;
+    }
+
     @Test void sandboxKeepsThePlanningVersionAndOperationalTablesUnchanged() throws Exception {
         long version = id(publish("SANDBOX-FRAME", "Scenario frame", List.of()).andExpect(status().isCreated()));
         send("inventory", "/stock", Map.of("material","AL-30","origin","SCENARIO-LOT","lengthMm",6000,"units",1,

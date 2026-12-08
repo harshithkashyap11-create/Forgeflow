@@ -11,10 +11,10 @@ Starting point: `c6a69cf1aa133ca4bf2681abb42709fed441f0f5` on `main`. Delivery b
 | 5 · Order changes | Quote cancellation and shipment release exist. `OrdersService`, routed commitments and billing | Atomically cancel reviewed unstarted work and explicitly close settled orders | Open; coordinate lifecycle and reservations |
 | 6 · Quality states | Quantity ledgers discriminate rework, aggregate status can say rejected. `Fulfilment`, `FulfilmentPanel.jsx` | Distinguish each actionable stage including final rejection through reinspection and partial shipment | Verified on H2, Oracle and Chromium |
 | 7 · Operational timing | Execution clocks and active exclusions exist. `ProductionService`, `FactoryTime` | Enforce early start policy, expose actual times and test overruns and repair | Open; depends on scheduling and controlled fixtures |
-| 8 · Selection explanation | Review captures aggregate models and placement. `OrderSelection`, `OrderSelection.jsx` | Expose inputs, postponement reasons, current version and outcome limits | Open; coordinate with package 11 |
+| 8 · Selection explanation | Review captures aggregate models and placement. `OrderSelection`, `OrderSelection.jsx` | Expose inputs, postponement reasons, current version and outcome limits | Verified on H2, Oracle and Chromium |
 | 9 · Order costs | Quotes capture estimates and ledger records actual entries. `OrdersService`, `ExecutiveReport` | Compare compatible bases, preserve rounding and explain report periods | Open; depends on cost policy and shipped quantities |
 | 10 · Sandbox replay | Saves assumptions and results. `FactorySandbox`, `Sandbox.jsx` | Replay a complete immutable versioned snapshot after live data changes | Open; depends on input contract and decision engines |
-| 11 · Alternatives and evidence | Bounded algorithm fixtures and Sandbox comparisons. `OrderSelection`, `FactorySandbox`, `AcademicBenchmarkTest` | Find feasible alternatives to a failed aggregate winner and independently check outcomes | Open; coordinate with package 8 |
+| 11 · Alternatives and evidence | Bounded algorithm fixtures and Sandbox comparisons. `OrderSelection`, `FactorySandbox`, `AcademicBenchmarkTest` | Find feasible alternatives to a failed aggregate winner and independently check outcomes | Verified bounded alternative and algorithm fixtures |
 | 12 · Recovery and workload | Oracle Free Lite verified a logical restore. `database/verification`, `OPERATIONS.md` | Repeat isolated reconciliation and measure representative reads, reports and lock contention | Open; full-distribution recovery depends on tooling |
 
 ## Milestone 1 verification
@@ -24,3 +24,7 @@ Executed on 8 December 2026 with JDK 21 and Node 22. The default backend suite d
 ## Quality and rework verification
 
 The three new quality-state cases passed on H2 and on a fresh disposable Oracle Free Lite owner. They cover partial inspection and shipment protection, repeated rework, full acceptance, final rejection and original inspection rows with legacy nullable fields. The packaged Chromium replay exercised pending rework, ready for reinspection, acceptance and partial delivery. Quality state is derived from inspection and rework balances, including for orders recorded under the previous aggregate policy.
+
+## Selection and algorithm verification
+
+Sixteen focused H2 cases passed. These include the existing algorithm reference fixtures and the integrated case where the aggregate winner has no compatible material and the rule selects a verified alternative. The two new planning API cases also passed on Oracle Free Lite. They exercised stale reviews, masking operational placement for Sales, proof of a deadline failure, and an unresolved shift window. The frontend build and packaged Chromium faculty workflow passed.

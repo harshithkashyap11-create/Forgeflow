@@ -9,6 +9,7 @@ import com.forgeflow.factorytime.FactoryTime;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
@@ -31,13 +32,28 @@ class OrderSelection {
         static Overrides baseline() { return new Overrides(BigDecimal.ONE,true,null,null,null); }
     }
     record Shift(long employeeId, LocalTime start, LocalTime end) {}
-    record Candidate(long orderId, Integer quoteVersion, int minutes, BigDecimal expectedContribution, String recommendation, String reason, BigDecimal estimatedCost, BigDecimal price) {}
+    record Candidate(long orderId, Integer quoteVersion, int minutes, BigDecimal expectedContribution, String recommendation,
+                     String reason, BigDecimal estimatedCost, BigDecimal price, LocalDate deliveryDate, LocalDate validUntil) {}
     record Economics(BigDecimal revenue, BigDecimal materialCost, BigDecimal directCost, BigDecimal contribution) {}
+    enum Outcome { HEURISTIC_FEASIBLE, PROVEN_INFEASIBLE, SEARCH_LIMIT, UNKNOWN, NO_ELIGIBLE_SELECTION }
+    record Check(String stage, String subject, String status, String detail) {}
+    record Alternative(String strategy, List<Long> orderIds, Outcome outcome, List<String> issues, List<Check> checks,
+                       Economics economics) {}
     record Assessment(Request input, List<Candidate> candidates, OrderKnapsack.Result knapsack, OrderKnapsack.Result sequential,
                       boolean feasible, List<String> issues, List<SchedulingStrategy.Placement> schedule,
-                      List<RoutedProduction.PackedBar> packing, Economics economics) {}
-    record Review(long id, long planningVersion, String policy, String author, String approver, Assessment assessment) {}
-    record Summary(long id, long planningVersion, String author, String approver) {}
+                      List<RoutedProduction.PackedBar> packing, Economics economics, List<Long> selectedOrderIds,
+                      List<Alternative> alternatives, Integer evaluationLimit) {
+        Assessment commercialView() {
+            return new Assessment(input, candidates, knapsack, sequential, feasible, issues, List.of(), List.of(), economics,
+                selectedOrderIds, alternatives, evaluationLimit);
+        }
+    }
+    record Review(long id, long planningVersion, String policy, String author, String approver, Assessment assessment,
+                  boolean stale) {}
+    record Summary(long id, long planningVersion, String author, String approver, boolean stale) {}
+    private record Evaluation(Alternative alternative, List<SchedulingStrategy.Placement> schedule,
+                              List<RoutedProduction.PackedBar> packing) {}
+    private static final int MAX_EVALUATIONS = 8;
     private record Material(String code, String grade, String profile) {}
     private static final String POLICY = "0/1 KNAPSACK MINUTES";
     private final FactoryStore store;
@@ -60,16 +76,20 @@ class OrderSelection {
     }
 
     List<Summary> list(String username) {
-        authorize(username);
+        authorizeRead(username);
+        long currentVersion = store.lock.version();
         return store.jdbc.query("""
             SELECT id,planning_version,proposed_by,approved_by FROM order_selection_reviews
             ORDER BY id DESC FETCH FIRST 30 ROWS ONLY
-            """, (r, n) -> new Summary(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4)));
+            """, (r, n) -> new Summary(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4),
+                r.getString(4) == null && r.getLong(2) != currentVersion));
     }
 
     Review read(String username, long id) {
-        authorize(username);
-        return read(id);
+        var actor = authorizeRead(username);
+        var review = read(id);
+        return actor.manager() ? review : new Review(review.id(), review.planningVersion(), review.policy(), review.author(),
+            review.approver(), review.assessment().commercialView(), review.stale());
     }
 
     Review propose(String username, Request input) {
@@ -99,7 +119,7 @@ class OrderSelection {
                 return statement;
             });
             store.audit(username, "ORDER_SELECTION_PROPOSED", "Selection " + id, POLICY);
-            return new Review(id, planningVersion, POLICY, username, null, assessment);
+            return new Review(id, planningVersion, POLICY, username, null, assessment, false);
         });
     }
 
@@ -133,43 +153,92 @@ class OrderSelection {
             var amount = price.subtract(estimated);
             Integer quoteVersion = quote == null ? null : quote.version();
             if (quote == null || !quote.status().equals("ACCEPTED") || quote.validUntil().isBefore(currentDate)) {
-                candidates.add(new Candidate(order.id(), quoteVersion, minutes, amount, "POSTPONE", "A current quotation must be accepted.", estimated, price));
+                candidates.add(new Candidate(order.id(), quoteVersion, minutes, amount, "POSTPONE", "A current quotation must be accepted.", estimated, price, order.deliveryDate(), quote == null ? null : quote.validUntil()));
             } else if (amount.signum() <= 0) {
-                candidates.add(new Candidate(order.id(), quoteVersion, minutes, amount, "REJECT", "Estimated direct contribution is zero or negative.", estimated, price));
+                candidates.add(new Candidate(order.id(), quoteVersion, minutes, amount, "REJECT", "Estimated direct contribution is zero or negative.", estimated, price, order.deliveryDate(), quote == null ? null : quote.validUntil()));
             } else {
                 dpInput.add(new OrderKnapsack.Candidate(order.id(), minutes, amount.movePointRight(2).longValueExact()));
-                candidates.add(new Candidate(order.id(), quoteVersion, minutes, amount, "ELIGIBLE", "Accepted quotation and positive estimated contribution.", estimated, price));
+                candidates.add(new Candidate(order.id(), quoteVersion, minutes, amount, "ELIGIBLE", "Accepted quotation and positive estimated contribution.", estimated, price, order.deliveryDate(), quote == null ? null : quote.validUntil()));
             }
         }
         var algorithm = new OrderKnapsack();
         var baseline = algorithm.sequential(dpInput, input.capacityMinutes());
         var result = sequentialModel ? baseline : algorithm.select(dpInput, input.capacityMinutes());
-        var chosen = priority.stream().filter(order -> result.orderIds().contains(order.id())).toList();
-        var issues = new ArrayList<String>();
-        var placements = new ArrayList<SchedulingStrategy.Placement>();
-        var packing = new ArrayList<RoutedProduction.PackedBar>();
-        Map<Long, BigDecimal> materialCost = new HashMap<>();
-        if (!chosen.isEmpty()) {
-            var committed = store.jdbc.queryForList("SELECT q.order_id FROM product_quotations q WHERE q.status='CONFIRMED' AND NOT EXISTS (SELECT 1 FROM routed_batch_orders r WHERE r.order_id=q.order_id) ORDER BY q.order_id", Long.class);
-            var requirements = new ArrayList<ProductEnquiries.Detail>();
-            for (Long id : committed) requirements.add(orders.detail(id));
-            requirements.addAll(chosen);
-            checkMaterials(input.kerfMm(), requirements, issues, packing, materialCost, overrides.allowRemnants());
-            checkSchedule(input, requirements, issues, placements, overrides);
+        var requirements = new ArrayList<ProductEnquiries.Detail>();
+        if (!result.orderIds().isEmpty()) {
+            var committed = store.jdbc.queryForList("""
+                SELECT q.order_id FROM product_quotations q WHERE q.status='CONFIRMED'
+                AND NOT EXISTS (SELECT 1 FROM routed_batch_orders r WHERE r.order_id=q.order_id) ORDER BY q.order_id
+                """, Long.class);
+            committed.forEach(id -> requirements.add(orders.detail(id)));
         }
-        boolean feasible = !chosen.isEmpty() && issues.isEmpty();
+        var evaluations = new LinkedHashMap<List<Long>, Evaluation>();
+        var primary = evaluate(sequentialModel ? "Sequential priority" : "Aggregate knapsack",
+            result.orderIds(), priority, requirements, input, overrides);
+        evaluations.put(result.orderIds(), primary);
+        if (!sequentialModel && primary.alternative().outcome() != Outcome.HEURISTIC_FEASIBLE && !result.orderIds().isEmpty()) {
+            evaluateAlternative("Sequential priority", baseline.orderIds(), evaluations, priority, requirements, input, overrides);
+            result.orderIds().stream().limit(MAX_EVALUATIONS - 2).forEach(excluded -> {
+                var reduced = dpInput.stream().filter(candidate -> candidate.orderId() != excluded).toList();
+                var next = algorithm.select(reduced, input.capacityMinutes());
+                evaluateAlternative("Knapsack without order #" + excluded, next.orderIds(),
+                    evaluations, priority, requirements, input, overrides);
+            });
+        }
+        var adopted = evaluations.values().stream()
+            .filter(trial -> trial.alternative().outcome() == Outcome.HEURISTIC_FEASIBLE)
+            .max(Comparator.comparing(trial -> trial.alternative().economics().contribution())).orElse(primary);
+        boolean feasible = adopted.alternative().outcome() == Outcome.HEURISTIC_FEASIBLE;
+        var selected = feasible ? adopted.alternative().orderIds() : List.<Long>of();
         var recommendations = candidates.stream().map(candidate -> {
             if (!candidate.recommendation().equals("ELIGIBLE")) return candidate;
-            boolean selected = result.orderIds().contains(candidate.orderId());
-            String recommendation = selected && feasible ? "ACCEPT" : "POSTPONE";
-            String reason = selected ? feasible ? "Selected and feasible in the bounded planning window."
-                : "The selected set could not pass material or capacity checks." : "Excluded by the aggregate minutes and contribution model.";
-            return new Candidate(candidate.orderId(), candidate.quoteVersion(), candidate.minutes(),
-                candidate.expectedContribution(), recommendation, reason, candidate.estimatedCost(), candidate.price());
+            boolean confirmed = selected.contains(candidate.orderId());
+            boolean aggregateSelected = result.orderIds().contains(candidate.orderId());
+            String reason = confirmed ? "Selected by " + adopted.alternative().strategy() + " and verified in the assessed window."
+                : aggregateSelected ? "The aggregate selection failed an integrated check. See the evaluated order sets."
+                : "Outside the selected set under the assessed capacity, contribution and feasibility checks.";
+            return new Candidate(candidate.orderId(), candidate.quoteVersion(), candidate.minutes(), candidate.expectedContribution(),
+                confirmed ? "ACCEPT" : "POSTPONE", reason, candidate.estimatedCost(), candidate.price(),
+                candidate.deliveryDate(), candidate.validUntil());
         }).toList();
-        var economics = feasible ? valuePlacement(chosen, materialCost, overrides.materialMultiplier()) : null;
-        return new Assessment(input, recommendations, result, baseline, feasible, List.copyOf(issues), List.copyOf(placements),
-            List.copyOf(packing), economics);
+        return new Assessment(input, recommendations, result, baseline, feasible, adopted.alternative().issues(), adopted.schedule(),
+            adopted.packing(), adopted.alternative().economics(), selected, evaluations.values().stream().map(Evaluation::alternative).toList(),
+            sequentialModel ? 1 : MAX_EVALUATIONS);
+    }
+
+    private void evaluateAlternative(String strategy, List<Long> ids, Map<List<Long>, Evaluation> evaluations,
+                                     List<ProductEnquiries.Detail> priority, List<ProductEnquiries.Detail> committed,
+                                     Request input, Overrides overrides) {
+        if (!ids.isEmpty() && !evaluations.containsKey(ids))
+            evaluations.put(ids, evaluate(strategy, ids, priority, committed, input, overrides));
+    }
+
+    private Evaluation evaluate(String strategy, List<Long> ids, List<ProductEnquiries.Detail> priority,
+                                List<ProductEnquiries.Detail> committed, Request input, Overrides overrides) {
+        var chosen = priority.stream().filter(order -> ids.contains(order.id())).toList();
+        var issues = new ArrayList<String>();
+        var checks = new ArrayList<Check>();
+        var placements = new ArrayList<SchedulingStrategy.Placement>();
+        var packing = new ArrayList<RoutedProduction.PackedBar>();
+        var materialCost = new HashMap<Long, BigDecimal>();
+        if (!chosen.isEmpty()) {
+            var requirements = new ArrayList<>(committed);
+            requirements.addAll(chosen);
+            checkMaterials(input.kerfMm(), requirements, issues, checks, packing, materialCost, overrides.allowRemnants());
+            checkSchedule(input, requirements, issues, checks, placements, overrides);
+        }
+        Outcome outcome = chosen.isEmpty() ? Outcome.NO_ELIGIBLE_SELECTION
+            : issues.isEmpty() ? Outcome.HEURISTIC_FEASIBLE
+            : checks.stream().anyMatch(check -> check.status().equals("PROVEN_INFEASIBLE")) ? Outcome.PROVEN_INFEASIBLE
+            : checks.stream().anyMatch(check -> check.status().equals("SEARCH_LIMIT")) ? Outcome.SEARCH_LIMIT : Outcome.UNKNOWN;
+        var economics = outcome == Outcome.HEURISTIC_FEASIBLE ? valuePlacement(chosen, materialCost, overrides.materialMultiplier()) : null;
+        return new Evaluation(new Alternative(strategy, ids, outcome, List.copyOf(issues), List.copyOf(checks), economics),
+            List.copyOf(placements), List.copyOf(packing));
+    }
+
+    private void finding(List<String> issues, List<Check> checks, String stage, String subject, String status, String detail) {
+        checks.add(new Check(stage, subject, status, detail));
+        issues.add(subject + ". " + detail);
     }
 
     private Economics valuePlacement(List<ProductEnquiries.Detail> orders, Map<Long, BigDecimal> materialByOrder,
@@ -216,7 +285,7 @@ class OrderSelection {
     }
 
     private void checkMaterials(int kerf, List<ProductEnquiries.Detail> group, List<String> issues,
-                                List<RoutedProduction.PackedBar> packing, Map<Long, BigDecimal> materialCost, boolean allowRemnants) {
+                                List<Check> checks, List<RoutedProduction.PackedBar> packing, Map<Long, BigDecimal> materialCost, boolean allowRemnants) {
         var demand = new LinkedHashMap<Material, List<StockCutting.Demand>>();
         long item = 0;
         var pieces = new HashMap<Long, RoutedProduction.Cut>();
@@ -228,12 +297,15 @@ class OrderSelection {
         int minimumRemnant = store.profile.remnantMinimum();
         for (var entry : demand.entrySet()) {
             var key = entry.getKey();
+            String subject = key.code() + " / " + key.grade() + " / " + key.profile();
             try {
                 var stock = store.pricedStock(key.code(), key.grade(), key.profile());
                 var available = stock.stream().map(PricedStock::unit).filter(unit -> allowRemnants || !unit.remnant()).toList();
                 var values = new HashMap<Long, BigDecimal>();
                 stock.forEach(unit -> values.put(unit.unit().id(), unit.cost()));
                 var result = new StockCutting().plan(available, entry.getValue(), kerf, StockCutting.Strategy.BEST_FIT);
+                checks.add(new Check("MATERIAL", subject, result.searchStatus().name(), result.pieces() + " pieces fit "
+                    + result.bars().size() + " of " + available.size() + " compatible units with " + kerf + " mm kerf per piece."));
                 for (var bar : result.bars()) {
                     var cuts = bar.cuts().entrySet().stream().sorted(Map.Entry.comparingByKey()).map(cut -> {
                         var piece = pieces.get(cut.getKey());
@@ -243,23 +315,29 @@ class OrderSelection {
                     int reusable = bar.remaining() >= minimumRemnant ? bar.remaining() : 0;
                     RoutedProduction.allocateMaterial(values.get(bar.stockId()), bar.stockLength(), reusable, cuts, materialCost);
                 }
+            } catch (StockCutting.SearchFailure failure) {
+                String status = failure.status() == StockCutting.SearchStatus.PROVEN_INFEASIBLE
+                    ? "PROVEN_INFEASIBLE" : "SEARCH_LIMIT";
+                finding(issues, checks, "MATERIAL", subject, status, failure.getMessage());
             } catch (IllegalArgumentException limited) {
-                issues.add(key.code() + " / " + key.grade() + " / " + key.profile() + ". " + limited.getMessage());
+                finding(issues, checks, "MATERIAL", subject, "SEARCH_LIMIT", limited.getMessage());
             }
         }
     }
 
     private void checkSchedule(Request input, List<ProductEnquiries.Detail> group, List<String> issues,
-                               List<SchedulingStrategy.Placement> placements, Overrides overrides) {
+                               List<Check> checks, List<SchedulingStrategy.Placement> placements, Overrides overrides) {
         if (group.stream().mapToLong(order -> order.operations().size()).sum() > 200) {
-            issues.add("The selection and existing product commitments exceed the 200-operation evaluation budget.");
+            finding(issues, checks, "SCHEDULE", "Batch operations", "SEARCH_LIMIT",
+                "The selection and existing product commitments exceed the 200-operation evaluation budget.");
             return;
         }
         boolean unsupportedRoute = false;
         for (var order : group) {
             String problem = RoutedOperationDependencies.problem(order.operations());
             if (problem != null) {
-                issues.add("Order " + order.id() + ". " + problem + " Use a corrected product revision.");
+                finding(issues, checks, "SCHEDULE", "Order " + order.id(), "PROVEN_INFEASIBLE",
+                    problem + " Use a corrected product revision.");
                 unsupportedRoute = true;
             }
         }
@@ -271,7 +349,8 @@ class OrderSelection {
             if (resource.isPresent()) {
                 var employee = resource.get();
                 employees.add(new SchedulingStrategy.Employee(employee.id(),employee.skills(),shift.start(),shift.end(),List.of(),employee.leave()));
-            } else issues.add("The employee for the added shift is unavailable.");
+            } else finding(issues, checks, "SCHEDULE", "Additional shift", "PROVEN_INFEASIBLE",
+                "The employee for the added shift is unavailable.");
         }
         var machines = store.planningMachines().stream()
             .filter(machine -> overrides.unavailableMachine()==null || machine.id()!=overrides.unavailableMachine()).toList();
@@ -303,39 +382,63 @@ class OrderSelection {
             var start = input.start();
             var dependencies = RoutedOperationDependencies.predecessors(order.id(), operation, batchCutting);
             if (!after.keySet().containsAll(dependencies)) {
-                issues.add(code + " has an unscheduled predecessor.");
+                finding(issues, checks, "SCHEDULE", code, "UNKNOWN", "A predecessor has no verified slot.");
                 continue;
             }
             for (String dependency : dependencies) {
                 if (after.get(dependency).isAfter(start)) start = after.get(dependency);
             }
             long seconds = operation.minutesPerUnit() * 60L * order.quantity();
-            if (seconds > 86400 || !start.isBefore(end)) {
-                issues.add(code + " exceeds the operation duration or delivery window supported by the scheduler.");
+            if (seconds > 86400) {
+                finding(issues, checks, "SCHEDULE", code, "SEARCH_LIMIT", "The operation exceeds the 24-hour scheduling limit.");
+                continue;
+            }
+            if (!input.start().isBefore(end) || Duration.between(time.instant(input.start()), time.instant(end)).getSeconds() < seconds) {
+                finding(issues, checks, "DEADLINE", code, "PROVEN_INFEASIBLE", "Operation duration cannot fit before the delivery cutoff.");
+                continue;
+            }
+            if (!start.isBefore(end)) {
+                finding(issues, checks, "DEADLINE", code, "UNKNOWN", "Placed predecessors leave no time before the delivery cutoff.");
                 continue;
             }
             try {
                 var proposal = new GreedyScheduler().schedule(new SchedulingStrategy.Input(start, end,
                     List.of(new SchedulingStrategy.Job(code, operation.skill(), seconds)), employees, machines, bookings, time.zoneId(), holidays));
                 if (proposal.assignments().isEmpty()) {
-                    issues.add(code + ". " + proposal.unscheduled().getFirst().reason());
+                    finding(issues, checks, "SCHEDULE", code, proposal.limitReached() ? "SEARCH_LIMIT" : "UNKNOWN",
+                        proposal.unscheduled().getFirst().reason());
                     continue;
                 }
                 var slot = proposal.assignments().getFirst();
                 placements.add(slot);
+                checks.add(new Check("SCHEDULE", code, "GREEDY_FEASIBLE", "A verified slot finishes by " + end + "."));
                 after.put(code, slot.end());
                 bookings.add(new SchedulingStrategy.Booking(slot.employeeId(), slot.machineId(), slot.start(), slot.end()));
             } catch (IllegalArgumentException limited) {
-                issues.add(code + ". " + limited.getMessage());
+                finding(issues, checks, "SCHEDULE", code, "SEARCH_LIMIT", limited.getMessage());
             }
         }
     }
 
     private Review read(long id) {
+        long currentVersion = store.lock.version();
+        var now = store.nowInstant();
         return one(store.jdbc.query("""
             SELECT planning_version,algorithm,proposed_by,approved_by,result_json FROM order_selection_reviews WHERE id=?
-            """, (r, n) -> new Review(id, r.getLong(1), r.getString(2), r.getString(3), r.getString(4),
-                json.readValue(r.getString(5), Assessment.class)), id), "Order selection review");
+            """, (r, n) -> {
+            long version = r.getLong(1);
+            String approver = r.getString(4);
+            var assessment = json.readValue(r.getString(5), Assessment.class);
+            boolean stale = approver == null && (version != currentVersion ||
+                assessment.schedule().stream().anyMatch(slot -> time.instant(slot.start()).isBefore(now)));
+            return new Review(id, version, r.getString(2), r.getString(3), approver, assessment, stale);
+        }, id), "Order selection review");
+    }
+
+    private com.forgeflow.auth.FactoryAccess.Actor authorizeRead(String username) {
+        var actor = store.access.actor(username);
+        actor.require(actor.operations("Sales"));
+        return actor;
     }
 
     private void authorize(String username) {
