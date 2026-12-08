@@ -268,10 +268,7 @@ class OrderSelection {
                 employees.add(new SchedulingStrategy.Employee(employee.id(),employee.skills(),shift.start(),shift.end(),List.of(),employee.leave()));
             } else issues.add("The employee for the added shift is unavailable.");
         }
-        var machines = store.jdbc.query("""
-            SELECT m.id,m.skill FROM machines m WHERE m.active=1 AND NOT EXISTS
-              (SELECT 1 FROM resource_disruptions d WHERE d.kind='MACHINE' AND d.resource_id=m.id) ORDER BY m.id
-            """, (r, n) -> new SchedulingStrategy.Machine(r.getLong(1), r.getString(2))).stream()
+        var machines = store.planningMachines().stream()
             .filter(machine -> overrides.unavailableMachine()==null || machine.id()!=overrides.unavailableMachine()).toList();
         var bookings = new ArrayList<>(store.jdbc.query("""
             SELECT employee_id,machine_id,start_epoch,end_epoch,status FROM assignments

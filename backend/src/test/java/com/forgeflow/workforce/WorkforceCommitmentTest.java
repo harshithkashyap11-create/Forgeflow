@@ -35,6 +35,26 @@ class WorkforceCommitmentTest {
       .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("CUT-1042")));
   }
 
+  @Test
+  @org.springframework.transaction.annotation.Transactional
+  void protectsTheCapabilityUsedByAConfirmedAssignment() throws Exception {
+    mvc.perform(post("/api/v1/workforce/catalog/skills").with(httpBasic("manager","forgeflow-demo")).with(csrf())
+        .contentType("application/json").content("{\"name\":\"TEST-FORMING\"}"))
+      .andExpect(status().isCreated());
+    mvc.perform(put("/api/v1/workforce/machines/1").with(httpBasic("manager","forgeflow-demo")).with(csrf())
+        .contentType("application/json").content("""
+          {"name":"Cutting saw 1","skill":"TEST-FORMING","active":true,"additionalSkills":["CUTTING"]}
+          """))
+      .andExpect(status().isOk());
+    mvc.perform(get("/api/v1/assignments/options").with(httpBasic("manager","forgeflow-demo")))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.machines[?(@.id==1)]").isNotEmpty());
+    mvc.perform(put("/api/v1/workforce/machines/1").with(httpBasic("manager","forgeflow-demo")).with(csrf())
+        .contentType("application/json").content("""
+          {"name":"Cutting saw 1","skill":"TEST-FORMING","active":true,"additionalSkills":[]}
+          """))
+      .andExpect(status().isConflict());
+  }
+
   @Test void rejectsShiftChangeThatExcludesConfirmedWork() throws Exception {
     mvc.perform(put("/api/v1/workforce/employees/1").with(httpBasic("manager", "forgeflow-demo")).with(csrf())
         .contentType("application/json")

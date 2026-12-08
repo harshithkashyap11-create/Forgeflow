@@ -68,7 +68,7 @@ public class AssignmentService {
                     r.getString(5)));
     List<Map<String, Object>> machines =
         jdbc.query(
-            "SELECT id, name FROM machines WHERE active = 1 AND skill = 'CUTTING' ORDER BY id",
+            "SELECT m.id,m.name FROM machines m JOIN factory_machine_capabilities c ON c.machine_id=m.id WHERE m.active=1 AND c.skill_code='CUTTING' ORDER BY m.id",
             (r, n) -> Map.of("id", r.getLong(1), "name", r.getString(2)));
     List<Map<String, Object>> orders =
         jdbc.query(
@@ -162,7 +162,7 @@ public class AssignmentService {
             """,
             r.employeeId(), r.workOrder());
     var machines =
-        jdbc.queryForList("SELECT skill, active FROM machines WHERE id = ?", r.machineId());
+        jdbc.queryForList("SELECT active FROM machines WHERE id = ?", r.machineId());
     var orders =
         jdbc.queryForList(
             "SELECT required_skill, material_ready FROM work_orders WHERE code = ?", r.workOrder());
@@ -175,8 +175,11 @@ public class AssignmentService {
     boolean qualified = Objects.equals(employee.get("SKILL"), requiredSkill) ||
         jdbc.queryForObject("SELECT COUNT(*) FROM employee_additional_skills WHERE employee_id=? AND skill_code=?",
             Integer.class, r.employeeId(), requiredSkill) != 0;
+    boolean compatible = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM factory_machine_capabilities WHERE machine_id=? AND skill_code=?",
+        Integer.class, r.machineId(), requiredSkill) != 0;
     if (!qualified
-        || !Objects.equals(machine.get("SKILL"), order.get("REQUIRED_SKILL"))
+        || !compatible
         || ((Number) machine.get("ACTIVE")).intValue() != 1
         || ((Number) order.get("MATERIAL_READY")).intValue() != 1)
       reject(

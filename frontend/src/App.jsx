@@ -1054,12 +1054,12 @@ function Cutting({ request }) {
 }
 
 function Workforce({ request }) {
-  const [data, setData] = useState({ employees: [], machines: [], qualifications: [], leave: [], workloads: [] });
+  const [data, setData] = useState({ employees: [], machines: [], machineCapabilities: [], qualifications: [], leave: [], workloads: [] });
   const [catalog, setCatalog] = useState({ departments: [], skills: [], shifts: [] });
   const [employeeId, setEmployeeId] = useState(null);
   const [machineId, setMachineId] = useState(null);
   const [employee, setEmployee] = useState({ name: "", department: "Cutting", skill: "CUTTING", additionalSkills: [], shiftStart: "09:00", shiftEnd: "18:00" });
-  const [machine, setMachine] = useState({ name: "", skill: "CUTTING", active: true });
+  const [machine, setMachine] = useState({ name: "", skill: "CUTTING", active: true, additionalSkills: [] });
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   async function load() { setData(await request("/workforce")); }
@@ -1073,7 +1073,7 @@ function Workforce({ request }) {
       await request("/workforce/" + type + (id == null ? "" : "/" + id), { method: id == null ? "POST" : "PUT", body: JSON.stringify(values) });
       setMessage(id == null ? "Resource added." : "Resource updated.");
       if (type === "employees") { setEmployeeId(null); setEmployee({ name: "", department: "Cutting", skill: "CUTTING", additionalSkills: [], shiftStart: "09:00", shiftEnd: "18:00" }); }
-      else { setMachineId(null); setMachine({ name: "", skill: "CUTTING", active: true }); }
+      else { setMachineId(null); setMachine({ name: "", skill: "CUTTING", active: true, additionalSkills: [] }); }
       await load();
     } catch (error) { setMessage(error.message); }
     finally { setPending(false); }
@@ -1139,11 +1139,27 @@ function Workforce({ request }) {
         <form onSubmit={event => save(event, "machines", machine)}>
           <div className="field"><label htmlFor="machine-name">Name</label><input id="machine-name" className="form-control" required maxLength="100" value={machine.name} onChange={event => setMachine({...machine, name:event.target.value})}/></div>
           <div className="field"><label htmlFor="machine-skill">Skill</label><select id="machine-skill" className="form-select" value={machine.skill} onChange={event => setMachine({...machine, skill:event.target.value})}>{catalog.skills.map((value) => <option key={value}>{value}</option>)}</select></div>
+          {catalog.skills.length > 1 && <fieldset className="field">
+            <legend>Additional machine capabilities</legend>
+            {catalog.skills.filter((skill) => skill !== machine.skill).map((skill) => <label key={skill}>
+              <input type="checkbox" checked={machine.additionalSkills.includes(skill)} onChange={(event) =>
+                setMachine({ ...machine, additionalSkills: event.target.checked ? [...machine.additionalSkills, skill]
+                  : machine.additionalSkills.filter((entry) => entry !== skill) })} /> {skill}
+            </label>)}
+          </fieldset>}
           <div className="field"><label><input type="checkbox" checked={machine.active} onChange={event => setMachine({...machine, active:event.target.checked})}/> Active</label></div>
           <button className="btn primary-btn" disabled={pending}>{machineId == null ? "Add machine" : "Save machine"}</button>
-          {machineId != null && <button type="button" onClick={() => { setMachineId(null); setMachine({ name: "", skill: "CUTTING", active: true }); }}>Cancel edit</button>}
+          {machineId != null && <button type="button" onClick={() => { setMachineId(null); setMachine({ name: "", skill: "CUTTING", active: true, additionalSkills: [] }); }}>Cancel edit</button>}
         </form>
-        <h2>Machines</h2><ul>{data.machines.map(row => <li key={row.ID}>{row.NAME} · {row.SKILL} · {row.ACTIVE ? "Active" : "Inactive"} <button type="button" onClick={() => { setMachineId(row.ID); setMachine({name:row.NAME, skill:row.SKILL, active:Boolean(row.ACTIVE)}); }}>Edit</button></li>)}</ul>
+        <h2>Machines</h2><ul>{data.machines.map((row) => {
+          const additionalSkills = data.machineCapabilities.filter((entry) => entry.MACHINE_ID === row.ID).map((entry) => entry.SKILL_CODE);
+          return <li key={row.ID}>{row.NAME} · {[row.SKILL, ...additionalSkills].join(", ")} · {row.ACTIVE ? "Active" : "Inactive"}
+            {" "}<button type="button" onClick={() => {
+              setMachineId(row.ID);
+              setMachine({ name: row.NAME, skill: row.SKILL, active: Boolean(row.ACTIVE), additionalSkills });
+            }}>Edit {row.NAME}</button>
+          </li>;
+        })}</ul>
       </section>
     </div>
     <FactoryAdministration request={request} employees={data.employees} onCatalog={setCatalog} leave={data.leave} onResources={load} />

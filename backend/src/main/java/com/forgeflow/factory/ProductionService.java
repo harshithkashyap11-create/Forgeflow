@@ -73,7 +73,7 @@ class ProductionService {
             else state(store.jdbc.queryForObject("SELECT COUNT(*) FROM employees WHERE id=?", Integer.class,input.resourceId())==1,
                 "Choose an existing employee.");
         } else {
-            state(store.jdbc.queryForObject("SELECT COUNT(*) FROM machines WHERE id=? AND (?=1 OR skill='CUTTING')",
+            state(store.jdbc.queryForObject("SELECT COUNT(*) FROM machines m WHERE m.id=? AND (?=1 OR EXISTS (SELECT 1 FROM factory_machine_capabilities c WHERE c.machine_id=m.id AND c.skill_code='CUTTING'))",
                 Integer.class, input.resourceId(), actor.manager()?1:0) == 1, "Choose an existing machine within your planning scope.");
         }
         int count = store.jdbc.queryForObject("SELECT COUNT(*) FROM resource_disruptions WHERE kind=? AND resource_id=?",

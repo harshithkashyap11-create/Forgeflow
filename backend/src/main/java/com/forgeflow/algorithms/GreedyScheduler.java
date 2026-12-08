@@ -33,7 +33,7 @@ public final class GreedyScheduler implements SchedulingStrategy {
         for (int index=0;index<jobs.size();index++) {
             var job=jobs.get(index);
             var eligibleEmployees=employees.stream().filter(e->e.skills().contains(job.skill())).toList();
-            var eligibleMachines=machines.stream().filter(m->m.skill().equals(job.skill())).toList();
+            var eligibleMachines=machines.stream().filter(m->m.skills().contains(job.skill())).toList();
             if (eligibleEmployees.isEmpty()) { unscheduled.add(new Unscheduled(job.workOrder(),"No available employee with the required skill and department.")); continue; }
             if (eligibleMachines.isEmpty()) { unscheduled.add(new Unscheduled(job.workOrder(),"No available compatible machine.")); continue; }
             Placement best=null; Instant bestInstant=null;

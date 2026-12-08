@@ -52,7 +52,7 @@ public class WorkforceController {
 
     record Employee(String name, String department, String skill, String shiftStart, String shiftEnd, List<String> additionalSkills) {}
     record LeaveDay(LocalDate date, String reason) {}
-    record Machine(String name, String skill, boolean active) {}
+    record Machine(String name, String skill, boolean active, List<String> additionalSkills) {}
 
     @GetMapping
     public Map<String, Object> list(Principal actor) {
@@ -65,7 +65,8 @@ public class WorkforceController {
                 SELECT employee_id, COUNT(*) AS jobs, SUM(end_epoch-start_epoch) AS seconds FROM assignments
                 WHERE status IN ('ASSIGNED','IN_PROGRESS','PAUSED') GROUP BY employee_id
                 """),
-            "machines", jdbc.queryForList("SELECT id, name, skill, active FROM machines ORDER BY id")
+            "machines", jdbc.queryForList("SELECT id, name, skill, active FROM machines ORDER BY id"),
+            "machineCapabilities", jdbc.queryForList("SELECT machine_id,skill_code FROM machine_additional_skills ORDER BY machine_id,skill_code")
         );
     }
 
@@ -77,7 +78,7 @@ public class WorkforceController {
         lock.lockFactory();
         requireManager(actor);
         requireCatalog(employee);
-        var skills = additionalSkills(employee, List.of());
+        var skills = additionalSkills(employee.skill(), employee.additionalSkills(), List.of());
         long id = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) + 1 FROM employees", Long.class);
         jdbc.update("INSERT INTO employees (id, name, department, skill, shift_start, shift_end) VALUES (?, ?, ?, ?, ?, ?)",
             id, employee.name().strip(), employee.department().strip(), employee.skill().strip().toUpperCase(java.util.Locale.ROOT),
@@ -95,9 +96,11 @@ public class WorkforceController {
         lock.lockFactory();
         requireManager(actor);
         requireSkill(machine.skill());
+        var capabilities = additionalSkills(machine.skill(), machine.additionalSkills(), List.of());
         long id = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) + 1 FROM machines", Long.class);
         jdbc.update("INSERT INTO machines (id, name, skill, active) VALUES (?, ?, ?, ?)",
             id, machine.name().strip(), machine.skill().strip().toUpperCase(java.util.Locale.ROOT), machine.active() ? 1 : 0);
+        saveMachineCapabilities(id, capabilities);
         audit(actor, "MACHINE_CREATED", id);
         return Map.of("id", id);
     }
@@ -110,7 +113,7 @@ public class WorkforceController {
         requireManager(actor);
         if (jdbc.queryForObject("SELECT COUNT(*) FROM employees WHERE id = ?", Integer.class, id) == 0)
             throw new IllegalArgumentException("Unknown employee.");
-        var skills = additionalSkills(employee, jdbc.queryForList(
+        var skills = additionalSkills(employee.skill(), employee.additionalSkills(), jdbc.queryForList(
             "SELECT skill_code FROM employee_additional_skills WHERE employee_id=?", String.class, id));
         var commitments = jdbc.queryForList("SELECT a.work_order, a.scheduled_start, a.scheduled_end, a.start_epoch, a.end_epoch, w.required_skill FROM assignments a JOIN work_orders w ON w.code = a.work_order WHERE a.employee_id = ? AND a.status IN ('ASSIGNED','IN_PROGRESS','PAUSED')", id);
         for (var commitment : commitments) {
@@ -140,13 +143,18 @@ public class WorkforceController {
         requireManager(actor);
         if (jdbc.queryForObject("SELECT COUNT(*) FROM machines WHERE id = ?", Integer.class, id) == 0)
             throw new IllegalArgumentException("Unknown machine.");
+        var capabilities = additionalSkills(machine.skill(), machine.additionalSkills(), jdbc.queryForList(
+            "SELECT skill_code FROM machine_additional_skills WHERE machine_id=?", String.class, id));
+        String primarySkill = machine.skill().strip().toUpperCase(Locale.ROOT);
         var commitments = jdbc.queryForList("SELECT a.work_order, a.scheduled_start, a.scheduled_end, w.required_skill FROM assignments a JOIN work_orders w ON w.code = a.work_order WHERE a.machine_id = ? AND a.status IN ('ASSIGNED','IN_PROGRESS','PAUSED')", id);
         for (var commitment : commitments) {
-            if (!machine.active() || !machine.skill().strip().equalsIgnoreCase((String) commitment.get("REQUIRED_SKILL")))
+            var skill = commitment.get("REQUIRED_SKILL");
+            if (!machine.active() || (!primarySkill.equals(skill) && !capabilities.contains(skill)))
                 throw new CommitmentConflict("Change would invalidate assignment " + commitment.get("WORK_ORDER") + " (" + commitment.get("SCHEDULED_START") + " to " + commitment.get("SCHEDULED_END") + ").");
         }
         requireSkill(machine.skill());
         jdbc.update("UPDATE machines SET name=?, skill=?, active=? WHERE id=?", machine.name().strip(), machine.skill().strip().toUpperCase(java.util.Locale.ROOT), machine.active() ? 1 : 0, id);
+        saveMachineCapabilities(id, capabilities);
         audit(actor, "MACHINE_UPDATED", id);
         return Map.of("id", id);
     }
@@ -197,8 +205,8 @@ public class WorkforceController {
         calendarAudit(actor, "EMPLOYEE_LEAVE_REVOKED", "Employee " + id, date.toString());
     }
 
-    private Set<String> additionalSkills(Employee employee, List<String> existing) {
-        var proposed = employee.additionalSkills() == null ? existing : employee.additionalSkills();
+    private Set<String> additionalSkills(String primary, List<String> requested, List<String> existing) {
+        var proposed = requested == null ? existing : requested;
         if (proposed.size() > 50) throw new IllegalArgumentException("Choose up to 50 additional skills.");
         var validated = new LinkedHashSet<String>();
         for (String skill : proposed) {
@@ -206,7 +214,7 @@ public class WorkforceController {
             requireSkill(skill);
             validated.add(skill.strip().toUpperCase(Locale.ROOT));
         }
-        validated.remove(employee.skill().strip().toUpperCase(Locale.ROOT));
+        validated.remove(primary.strip().toUpperCase(Locale.ROOT));
         return validated;
     }
 
@@ -214,6 +222,12 @@ public class WorkforceController {
         jdbc.update("DELETE FROM employee_additional_skills WHERE employee_id=?", employee);
         for (String skill : skills)
             jdbc.update("INSERT INTO employee_additional_skills (employee_id,skill_code) VALUES (?,?)", employee, skill);
+    }
+
+    private void saveMachineCapabilities(long machine, Set<String> skills) {
+        jdbc.update("DELETE FROM machine_additional_skills WHERE machine_id=?", machine);
+        for (String skill : skills)
+            jdbc.update("INSERT INTO machine_additional_skills (machine_id,skill_code) VALUES (?,?)", machine, skill);
     }
 
     record CatalogItem(String name, String shiftStart, String shiftEnd) {}

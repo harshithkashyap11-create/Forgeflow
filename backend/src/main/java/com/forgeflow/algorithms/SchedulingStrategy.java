@@ -17,7 +17,9 @@ public interface SchedulingStrategy {
             this(id,Set.of(skill),start,end,breaks,Set.of());
         }
     }
-    record Machine(long id,String skill) {}
+    record Machine(long id, Set<String> skills) {
+        public Machine(long id, String skill) { this(id, Set.of(skill)); }
+    }
     record Booking(long employeeId,long machineId,LocalDateTime start,LocalDateTime end) {}
     record Input(LocalDateTime start,LocalDateTime end,List<Job> jobs,List<Employee> employees,
                  List<Machine> machines,List<Booking> bookings,ZoneId zone,Set<LocalDate> holidays) {

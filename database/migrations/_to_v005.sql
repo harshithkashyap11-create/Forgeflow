@@ -67,3 +67,6 @@ COMMIT;
 @@V026__audit_invariants.sql
 INSERT INTO forgeflow_schema_history(version_no,description) VALUES (26,'Independent PL/SQL operational reconciliation');
 COMMIT;
+@@V027__machine_capabilities.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (27,'Multiple machine capabilities');
+COMMIT;

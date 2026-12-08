@@ -77,7 +77,7 @@ class RepairProposalService {
             throw new IllegalArgumentException("Choose a routed order and its new material-ready date and time.");
         if (List.of("EMPLOYEE","MACHINE").contains(req.kind())) {
             String sql=req.kind().equals("EMPLOYEE") ? "SELECT COUNT(*) FROM employees WHERE id=? AND (?=1 OR department='Cutting')" :
-                "SELECT COUNT(*) FROM machines WHERE id=? AND (?=1 OR skill='CUTTING')";
+                "SELECT COUNT(*) FROM machines m WHERE m.id=? AND (?=1 OR EXISTS (SELECT 1 FROM factory_machine_capabilities c WHERE c.machine_id=m.id AND c.skill_code='CUTTING'))";
             if (store.jdbc.queryForObject(sql,Integer.class,req.resourceId(),acrossDepartments?1:0)!=1)
                 throw new IllegalArgumentException("Choose an existing resource within your planning scope.");
         }
@@ -115,10 +115,7 @@ class RepairProposalService {
         } while (expanded);
         var affectedIds=affected.stream().map(Job::id).collect(Collectors.toSet());
         var employees = store.planningEmployees(calendar, req.start(), req.end(),!acrossDepartments);
-        var machines=store.jdbc.query("""
-            SELECT m.id,m.skill FROM machines m WHERE m.active=1 AND NOT EXISTS
-            (SELECT 1 FROM resource_disruptions d WHERE d.kind='MACHINE' AND d.resource_id=m.id) ORDER BY m.id
-            """,(r,n)->new SchedulingStrategy.Machine(r.getLong(1),r.getString(2)));
+        var machines=store.planningMachines();
         if (req.kind().equals("EMPLOYEE")) employees=employees.stream().filter(e->e.id()!=req.resourceId()).toList();
         if (req.kind().equals("MACHINE")) machines=machines.stream().filter(m->m.id()!=req.resourceId()).toList();
         var bookings=store.jdbc.query("SELECT id,employee_id,machine_id,scheduled_start,scheduled_end,status FROM assignments WHERE status IN ('ASSIGNED','IN_PROGRESS','PAUSED')",

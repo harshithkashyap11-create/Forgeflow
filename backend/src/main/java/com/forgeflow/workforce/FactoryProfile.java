@@ -119,7 +119,7 @@ public class FactoryProfile {
         if (count("SELECT COUNT(*) FROM employees") == 0) missing.add("Employees");
         if (count("SELECT COUNT(*) FROM factory_shifts") + count("SELECT COUNT(*) FROM factory_overnight_shifts") == 0) missing.add("Shifts");
         if (count("SELECT COUNT(*) FROM employees WHERE department='Cutting' AND skill='CUTTING'") == 0) missing.add("Qualified cutting employee");
-        if (count("SELECT COUNT(*) FROM machines WHERE active=1 AND skill='CUTTING'") == 0) missing.add("Active cutting machine");
+        if (count("SELECT COUNT(*) FROM machines m JOIN factory_machine_capabilities c ON c.machine_id=m.id WHERE m.active=1 AND c.skill_code='CUTTING'") == 0) missing.add("Active cutting machine");
         return missing;
     }
 

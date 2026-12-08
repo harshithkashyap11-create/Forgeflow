@@ -159,7 +159,7 @@ class ProductEnquiries {
                 warnings.add(entry.getKey() + " has less unreserved length than the BOM needs before cutting loss.");
         }
         for (var step : steps) {
-            int machines = store.jdbc.queryForObject("SELECT COUNT(*) FROM machines WHERE active=1 AND skill=?", Integer.class, step.skill());
+            int machines = store.jdbc.queryForObject("SELECT COUNT(*) FROM machines m JOIN factory_machine_capabilities c ON c.machine_id=m.id WHERE m.active=1 AND c.skill_code=?", Integer.class, step.skill());
             if (machines == 0) warnings.add("No active machine can run " + step.code() + " (" + step.skill() + ").");
         }
         warnings.add("Confirm dimensions, material grade and profile, labour capacity, routing and dates before committing production.");

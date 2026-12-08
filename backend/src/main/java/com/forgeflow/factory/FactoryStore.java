@@ -84,6 +84,20 @@ class FactoryStore {
         }, cuttingOnly ? 1 : 0);
     }
 
+    List<SchedulingStrategy.Machine> planningMachines() {
+        Map<Long, java.util.Set<String>> skills = new java.util.LinkedHashMap<>();
+        jdbc.query("""
+            SELECT m.id,c.skill_code FROM machines m JOIN factory_machine_capabilities c ON c.machine_id=m.id
+            WHERE m.active=1 AND NOT EXISTS
+                (SELECT 1 FROM resource_disruptions d WHERE d.kind='MACHINE' AND d.resource_id=m.id)
+            ORDER BY m.id,c.skill_code
+            """, rows -> {
+                skills.computeIfAbsent(rows.getLong(1), id -> new java.util.LinkedHashSet<>()).add(rows.getString(2));
+            });
+        return skills.entrySet().stream().map(entry ->
+            new SchedulingStrategy.Machine(entry.getKey(), java.util.Set.copyOf(entry.getValue()))).toList();
+    }
+
     long nextOrder() { return jdbc.queryForObject("SELECT COALESCE(MAX(id),0)+1 FROM factory_orders", Long.class); }
     long nextPlan() { return jdbc.queryForObject("SELECT COALESCE(MAX(id),0)+1 FROM factory_plans", Long.class); }
     long nextStock() { return jdbc.queryForObject("SELECT COALESCE(MAX(id),0)+1 FROM stock_units", Long.class); }

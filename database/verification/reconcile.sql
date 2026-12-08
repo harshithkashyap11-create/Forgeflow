@@ -5,8 +5,8 @@ SET SERVEROUTPUT ON
 DECLARE
   n NUMBER;
 BEGIN
-  SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 26;
-  IF n <> 26 THEN RAISE_APPLICATION_ERROR(-20101, 'Expected schema versions 1 through 26'); END IF;
+  SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 27;
+  IF n <> 27 THEN RAISE_APPLICATION_ERROR(-20101, 'Expected schema versions 1 through 27'); END IF;
   SELECT COUNT(*) INTO n FROM stock_returns r JOIN stock_units s ON s.id=r.stock_id
     WHERE s.status <> 'AVAILABLE' OR s.parent_id IS NOT NULL;
   IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20102, 'A returned unit is not an available original receipt'); END IF;

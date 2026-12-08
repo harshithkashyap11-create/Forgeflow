@@ -38,10 +38,7 @@ class ScheduleProposalService {
             (SELECT 1 FROM assignments a WHERE a.work_order=w.code AND a.status NOT IN ('CANCELLED','REPLACED')) ORDER BY w.code
             """, (r,n) -> new SchedulingStrategy.Job(r.getString(1),r.getString(2),duration));
         var employees = store.cuttingEmployees(calendar, request.start(), request.end());
-        var machines = store.jdbc.query("""
-            SELECT m.id,m.skill FROM machines m WHERE m.active=1 AND NOT EXISTS
-            (SELECT 1 FROM resource_disruptions d WHERE d.kind='MACHINE' AND d.resource_id=m.id) ORDER BY m.id
-            """, (r,n) -> new SchedulingStrategy.Machine(r.getLong(1),r.getString(2)));
+        var machines = store.planningMachines();
         var bookings = store.jdbc.query("""
             SELECT employee_id,machine_id,scheduled_start,scheduled_end,status FROM assignments
             WHERE status IN ('ASSIGNED','IN_PROGRESS','PAUSED')
