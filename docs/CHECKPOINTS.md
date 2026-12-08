@@ -15,7 +15,7 @@ Starting point: `c6a69cf1aa133ca4bf2681abb42709fed441f0f5` on `main`. Delivery b
 | 9 · Order costs | Quotes capture estimates and ledger records actual entries. `OrdersService`, `ExecutiveReport` | Compare compatible bases, preserve rounding and explain report periods | Verified on H2, Oracle and Chromium |
 | 10 · Sandbox replay | Saves assumptions and results. `FactorySandbox`, `Sandbox.jsx` | Replay a complete immutable versioned snapshot after live data changes | Verified on H2, Oracle and Chromium |
 | 11 · Alternatives and evidence | Bounded algorithm fixtures and Sandbox comparisons. `OrderSelection`, `FactorySandbox`, `AcademicBenchmarkTest` | Find feasible alternatives to a failed aggregate winner and independently check outcomes | Verified bounded alternative and algorithm fixtures |
-| 12 · Recovery and workload | Oracle Free Lite verified a logical restore. `database/verification`, `OPERATIONS.md` | Repeat isolated reconciliation and measure representative reads, reports and lock contention | Open; full-distribution recovery depends on tooling |
+| 12 · Recovery and workload | Oracle Free Lite verified a logical restore. `database/verification`, `OPERATIONS.md` | Repeat isolated reconciliation and measure representative reads, reports and lock contention | Verified logical restore and synthetic workload on Oracle Free Lite. Full-distribution pilot gate open. |
 
 ## Milestone 1 verification
 
@@ -48,3 +48,26 @@ Eleven focused H2 cases passed. The separate-transaction replacement witness als
 ## Cancellation and closure verification
 
 The three lifecycle cases passed on H2 and on a fresh v31 Oracle Free Lite schema. They checked unauthorized and stale requests, injected rollback, exact reservation releases, protection of shared and started commitments, and retention of paid invoices and deliveries after closure. The packaged Chromium lifecycle variant delivered and settled the complete order, closed it, and cancelled a separate unstarted enquiry.
+
+## Milestone commits
+
+| Packages | Git commit |
+| --- | --- |
+| 1–3 · Route, permissions and faculty workflow | `0f10301` |
+| 6 · Quality and rework | `6d56f73` |
+| 8 and 11 · Planning explanation and bounded alternatives | `63fd193` |
+| 10 · Replayable Sandbox | `8cfd297` |
+| 9 · Cost comparison | `a657cd3` |
+| 7 · Operational timing | `3646f33` |
+| 4 · Measured-cut replacement | `a21e15a` |
+| 5 · Order cancellation and closure | `2e73214` |
+
+## Recovery and workload evidence
+
+The v31 fixture was exported and restored into a separate disposable Oracle Free Lite database. The independent aggregate comparison and reconciliation passed on 75 tables and 573 rows. The restored app exposed 16 workspace orders, including one cancelled and one closed order, and both captured scenarios replayed with matching results. The synthetic workload uses authenticated workspace and executive reads, plus independent JDBC transactions contending for the planning lock. Full-distribution backup and restore, live factory workloads and institutional syllabus confirmation remain external verification items. [Operations](OPERATIONS.md) · [Measurements](BENCHMARK_REPORT.md)
+
+## Final integration checks
+
+- Maven package completed with 160 discovered tests, 129 passed and 31 opt-in cases skipped in the default run. The separate v31 Oracle runs passed 26 operational tests, four clock cases and two workload cases.
+- Fresh v31, both historical data-preservation fixtures and all twenty-five v6–v30 upgrade entry points reconciled in isolated schemas. The migration matrix verified planning version 42 after every independent upgrade.
+- The Node 22 production build passed. The combined packaged Chromium replay verified shortage and receipt, early-start and predecessor conflicts, measured rejection and replacement, quality and dispatch, full payment, order closure, cancellation and Sandbox replay. The browser receipt reload check also passed.

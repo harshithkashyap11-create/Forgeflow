@@ -368,6 +368,24 @@ class ProductCatalogueTest {
         }
     }
 
+    @Test @org.springframework.transaction.annotation.Transactional
+    void reportsIncompatiblePoliciesAndIncompleteSnapshotsExplicitly() throws Exception {
+        long scenario = jdbc.queryForObject("SELECT COALESCE(MAX(id),0)+1 FROM factory_scenarios", Long.class);
+        jdbc.update("""
+            INSERT INTO factory_scenarios (id,name,planning_version,created_by,created_epoch,result_json)
+            VALUES (?,'Replay compatibility witness',0,'fixture',1,'{"status":"HISTORICAL"}')
+            """,scenario);
+        String url="/api/v1/factory/sandbox/"+scenario+"/replay";
+        mvc.perform(get(url).with(httpBasic("executive","forgeflow-demo"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("UNAVAILABLE"));
+        jdbc.update("INSERT INTO factory_scenario_inputs VALUES (?,'future-policy',1,'{}')",scenario);
+        mvc.perform(get(url).with(httpBasic("executive","forgeflow-demo"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("INCOMPATIBLE"));
+        jdbc.update("UPDATE factory_scenario_inputs SET policy_version='factory-selection-v1' WHERE scenario_id=?",scenario);
+        mvc.perform(get(url).with(httpBasic("executive","forgeflow-demo"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("UNAVAILABLE"));
+    }
+
     private org.springframework.test.web.servlet.ResultActions send(String who, String path, Object data) throws Exception {
         return mvc.perform(post("/api/v1/factory" + path).with(httpBasic(who, "forgeflow-demo")).with(csrf())
             .contentType("application/json").content(json.writeValueAsBytes(data)));

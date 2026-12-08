@@ -58,6 +58,26 @@ For an independent local check of the same stock, repair, rollback and financial
 
 This uses H2 and is useful for catching regressions in the test logic and services. It is **not** an Oracle result. The default full backend suite skips the opt-in Oracle classes unless `FORGEFLOW_ORACLE_TEST=1` is present.
 
+## Current v31 checkpoints
+
+Fresh v31 and the v3 and v5 data-preservation upgrades were executed on independent disposable owners. Each v6–v30 entry point was run to v31 from its own starting schema. All twenty-five preserved the fixture planning version of 42 and passed reconciliation. A separate v27 historical scenario fixture preserved its saved result during the snapshot upgrade. The latest v31 fixture was restored into a separate Oracle Free Lite instance. Compare the restored metrics and run reconciliation before starting the restored application. The separate full-distribution Data Pump gate remains open because the available Free Lite image lacks the required XDB library.
+
+Use a default factory zone owner for the operational tests and an independently initialized America/New_York owner for the clock suite.
+
+```sh
+(cd backend && FORGEFLOW_ORACLE_TEST=1 ./mvnw -B \
+  -Dtest=OracleAssignmentRaceTest,OraclePublicationRaceTest,OracleFactoryTransactionVerificationTest,OracleProductCatalogueTest,OracleFulfilmentStatusTest,OracleMeasuredCutReplacementTest,OracleOrderCostComparisonTest,OracleOrderLifecycleTest test)
+(cd backend && FORGEFLOW_ORACLE_TEST=1 ./mvnw -B -Dtest=OracleProductionClockTest test)
+```
+
+To run the measured workload, use a separate fresh v31 demo owner with the usual Oracle connection variables.
+
+```sh
+(cd backend && FORGEFLOW_ORACLE_WORKLOAD=1 ./mvnw -B -Dtest=OracleOperationalWorkloadTest test)
+```
+
+[Recovery procedure](OPERATIONS.md) · [Workload method and measurements](BENCHMARK_REPORT.md)
+
 ## Record results and clean up
 
 Record the Oracle and JDBC versions, each script's exit status, test counts and the final reconciliation result, without credentials. Report any failures and partial cleanup. Once results are captured, have the administrator drop only the three disposable test schemas and their test data according to local policy; never drop or reset a production schema. If Oracle is unavailable, report all Oracle install, upgrade, transaction and reconciliation checks as unverified rather than substituting H2 results.

@@ -72,7 +72,11 @@ class OrderSelection {
                           List<SchedulingStrategy.Booking> bookings, Set<LocalDate> holidays) {
         boolean complete() {
             return capturedAt != null && zone != null && currency != null && priority != null && committed != null && stock != null
-                && minimumRemnantMm >= 1 && employees != null && machines != null && bookings != null && holidays != null;
+                && minimumRemnantMm >= 1 && employees != null && machines != null && bookings != null && holidays != null
+                && Stream.concat(Stream.concat(priority.stream(),committed.stream()),Stream.ofNullable(hypothetical))
+                    .allMatch(order -> order != null && order.deliveryDate() != null && order.components() != null
+                        && order.operations() != null && order.quotations() != null)
+                && stock.stream().allMatch(group -> group != null && group.material() != null && group.units() != null);
         }
     }
     record DecisionLimits(int orderSets, int routedOperations, int operationSeconds, StockCutting.Limits cutting,

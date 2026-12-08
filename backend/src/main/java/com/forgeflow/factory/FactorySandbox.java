@@ -1,6 +1,7 @@
 package com.forgeflow.factory;
 
 import java.math.BigDecimal;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.zone.ZoneRulesProvider;
@@ -28,7 +29,10 @@ class FactorySandbox {
                             OrderSelection.DecisionLimits limits, OrderSelection.DecisionInputs captured) {
         boolean complete() {
             return zoneRules != null && lengthUnit != null && durationUnit != null && assumptions != null
-                && assumptions.baseline() != null && captured != null && captured.complete()
+                && assumptions.baseline() != null && assumptions.baseline().priority() != null
+                && assumptions.baseline().start() != null && assumptions.baseline().end() != null
+                && captured != null && captured.complete()
+                && assumptions.baseline().priority().equals(captured.priority().stream().map(ProductEnquiries.Detail::id).toList())
                 && (assumptions.newOrder() == null || captured.hypothetical() != null);
         }
     }
@@ -83,9 +87,15 @@ class FactorySandbox {
         }
         if (snapshot == null || !snapshot.complete() || snapshot.limits() == null)
             return new Replay("UNAVAILABLE", "The saved inputs are incomplete.", null);
+        String availableRules;
+        try {
+            availableRules = zoneRules(snapshot.captured().zone());
+        } catch (DateTimeException unavailable) {
+            return new Replay("INCOMPATIBLE", "The saved factory time zone is unavailable.", null);
+        }
         if (snapshot.format() != SNAPSHOT_FORMAT || !OrderSelection.limits().equals(snapshot.limits())
-            || !snapshot.zoneRules().equals(zoneRules(snapshot.captured().zone()))
-            || !snapshot.lengthUnit().equals("mm") || !snapshot.durationUnit().equals("s"))
+            || !snapshot.zoneRules().equals(availableRules) || !snapshot.lengthUnit().equals("mm")
+            || !snapshot.durationUnit().equals("s"))
             return new Replay("INCOMPATIBLE", "The saved input format, time-zone rules, units or decision limits are unavailable.", null);
         Report result;
         try {

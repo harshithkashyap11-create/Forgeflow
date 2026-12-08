@@ -47,10 +47,10 @@ export default function OrderLifecycle({ request, orderId, Field, Form, amount, 
       {!closed && <>
         {impact.cancelAllowed ? <Form label="Cancel order" busy={pending} onSave={(v) => change("CANCEL", v.reason)}>
           <Field label="Order cancellation reason" name="reason" maxLength="250" />
-        </Form> : <p>Cancellation: {impact.cancelBlockers.join(" ")}</p>}
+        </Form> : <p>Cancellation is blocked. {impact.cancelBlockers.join(" ")}</p>}
         {impact.closeAllowed ? <Form label="Close order" busy={pending} onSave={(v) => change("CLOSE", v.reason)}>
           <Field label="Order closure reason" name="reason" maxLength="250" />
-        </Form> : <p>Closure: {impact.closeBlockers.join(" ")}</p>}
+        </Form> : <p>Closure is blocked. {impact.closeBlockers.join(" ")}</p>}
       </>}
     </>}
   </div>;

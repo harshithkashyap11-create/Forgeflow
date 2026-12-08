@@ -10,7 +10,7 @@ Export an isolated populated schema using Data Pump or an equivalent platform-ap
 
 The Oracle Free Lite build used for verification could not complete full schema Data Pump export. It lacks the `libxdb.so` metadata dependency. Data-only export completed, while import failed on the XML catalogue view. Before real deployment, verify the production backup and restore mechanism on the intended Oracle distribution.
 
-For a disposable fixture rehearsal, the repository includes an offline JDBC export/restore tool. It checks the connected owner, requires the `FF_TEST_` prefix, requires a preinstalled matching schema with only freshly installed baseline rows and validates restored foreign keys. It includes the schema history and restores the identity positions. Bootstrapped planning-state data is cleared as part of the guarded restore. The tool restored 312 rows across 72 tables during this drill.
+For a disposable fixture rehearsal, the repository includes an offline JDBC export/restore tool. It checks the connected owner, requires the `FF_TEST_` prefix, requires a preinstalled matching schema with only freshly installed baseline rows and validates restored foreign keys. It includes the schema history and restores the identity positions. Bootstrapped planning-state data is cleared as part of the guarded restore. The v31 drill restored 573 rows across 75 tables into a separately started Oracle Free Lite database. Export took 2.37 seconds and restore with constraint validation took 5.80 seconds. Starting the packaged app through health, authentication, workspace verification and two matching Sandbox replays took another 6 seconds. These fixture timings exclude database provisioning.
 
 ```sh
 umask 077
@@ -21,7 +21,13 @@ java --class-path "$oracle_jdbc_jar" database/verification/recovery/FixtureRecov
 java --class-path "$oracle_jdbc_jar" database/verification/recovery/FixtureRecovery.java restore /private/new-fixture.bin
 ```
 
-Connect to the restored owner from `database/` and run `@verification/reconcile.sql`. Fixture files contain database row values, including password hashes. Keep them in restricted storage outside the repository. The JDBC utility covers the ForgeFlow fixture tables. If restore fails during constraint or identity DDL, discard the disposable target and retry with a fresh installation. Use database backup tooling for operational recovery. [Oracle Data Pump API](https://docs.oracle.com/en/database/oracle/oracle-database/26/sutil/using-oracle-data-pump-api.html)
+Run `@verification/recovery/compare-invariants.sql` from `database/` as the disposable source owner and again as the restored owner. Compare the output for counts, assignment instants, stock provenance and value, terminal orders, delivered units, invoice value and scenario snapshots. Run `@verification/reconcile.sql` as the restored owner before starting the app. Fixture files contain database row values, including password hashes. Keep them in restricted storage outside the repository. The JDBC utility covers the ForgeFlow fixture tables. If restore fails during constraint or identity DDL, discard the disposable target and retry with a fresh installation. Use database backup tooling for operational recovery. [Oracle Data Pump API](https://docs.oracle.com/en/database/oracle/oracle-database/26/sutil/using-oracle-data-pump-api.html)
+
+## Startup and recovery ownership
+
+The database administrator owns backups, schema upgrades, restoration and the SQL reconciliation results. The ForgeFlow operator owns application configuration, writer shutdown, startup checks and the approval to resume work. Verify `GET /api/v1/health` on the private listener and sign in as an authorized operator to check the affected workspace.
+
+A health response of 503 calls for checking the Oracle listener, credentials, schema version and application logs. If startup reports a factory-zone mismatch, use the configured zone from the migrated database and resolve any historical assignment ambiguity before restarting. If an upgrade stops after DDL or reconciliation fails, keep writes stopped and use the reviewed recovery process. Capture the error, source and restore schema versions, and the verified reconciliation results.
 
 ## Role workflow
 
