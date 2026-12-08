@@ -5,8 +5,8 @@ SET SERVEROUTPUT ON
 DECLARE
   n NUMBER;
 BEGIN
-  SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 18;
-  IF n <> 18 THEN RAISE_APPLICATION_ERROR(-20101, 'Expected schema versions 1 through 18'); END IF;
+  SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 26;
+  IF n <> 26 THEN RAISE_APPLICATION_ERROR(-20101, 'Expected schema versions 1 through 26'); END IF;
   SELECT COUNT(*) INTO n FROM stock_returns r JOIN stock_units s ON s.id=r.stock_id
     WHERE s.status <> 'AVAILABLE' OR s.parent_id IS NOT NULL;
   IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20102, 'A returned unit is not an available original receipt'); END IF;
@@ -42,6 +42,10 @@ BEGIN
        OR (child.id IS NOT NULL AND scrap.stock_id IS NOT NULL));
   IF n <> 0 THEN RAISE_APPLICATION_ERROR(-20129, 'Reusable and scrap tails do not reconcile'); END IF;
   DBMS_OUTPUT.PUT_LINE('Schema, stock movements, lengths, material values, returns and financial reversals passed these checks.');
+END;
+/
+BEGIN
+  ff_assert_factory_integrity();
 END;
 /
 EXIT SUCCESS

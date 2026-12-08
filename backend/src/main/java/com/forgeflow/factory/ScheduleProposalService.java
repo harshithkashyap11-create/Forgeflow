@@ -7,9 +7,7 @@ import com.forgeflow.assignments.AssignmentService;
 import com.forgeflow.factorytime.FactoryTime;
 import com.forgeflow.factorytime.FactoryCalendar;
 import java.time.LocalDateTime;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,8 +21,8 @@ class ScheduleProposalService {
     private final AssignmentService assignments;
     private final FactoryTime time;
     private final FactoryCalendar calendar;
-    private final Map<String, Draft> drafts = new LinkedHashMap<>();
-    ScheduleProposalService(FactoryStore store, AssignmentService assignments, FactoryTime time, FactoryCalendar calendar) { this.store=store; this.assignments=assignments; this.time=time; this.calendar=calendar; }
+    private final ScheduleReviews reviews;
+    ScheduleProposalService(FactoryStore store, AssignmentService assignments, FactoryTime time, FactoryCalendar calendar, ScheduleReviews reviews) { this.reviews=reviews; this.store=store; this.assignments=assignments; this.time=time; this.calendar=calendar; }
 
     Draft generate(String username, Request request) {
         var actor = store.access.actor(username);
@@ -54,10 +52,15 @@ class ScheduleProposalService {
         var result = new GreedyScheduler().schedule(new SchedulingStrategy.Input(request.start(), request.end(), jobs, employees, machines, bookings, time.zoneId(), calendar.holidays()));
         state(version == store.lock.version(), "Factory data changed during calculation. Try again.");
         var draft = new Draft(UUID.randomUUID().toString(), version, username, request, result);
-        synchronized (drafts) {
-            if (drafts.size() >= 256) drafts.remove(drafts.keySet().iterator().next());
-            drafts.put(draft.id(), draft);
-        }
+        reviews.save(draft.id(),"SCHEDULE",username,version,draft);
+        return draft;
+    }
+
+    java.util.List<java.util.Map<String,Object>> saved(String user) { return reviews.list(user,"SCHEDULE"); }
+
+    Draft saved(String user,String id) {
+        var draft=reviews.read(user,id,"SCHEDULE",Draft.class,false);
+        state(draft!=null,"Scheduling review was not found.");
         return draft;
     }
 
@@ -66,8 +69,7 @@ class ScheduleProposalService {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.cutting());
-        Draft draft;
-        synchronized (drafts) { draft = drafts.get(id); }
+        Draft draft=reviews.read(username,id,"SCHEDULE",Draft.class,true);
         state(draft != null && draft.owner().equals(username), "Proposal not found; generate a new proposal.");
         state(store.lock.version() == draft.version(), "This proposal is stale; generate a new proposal.");
         state(!draft.result().limitReached(), "The calculation stopped at its limit; narrow the planning scope before publishing.");
@@ -80,6 +82,7 @@ class ScheduleProposalService {
                 """, Integer.class, p.workOrder()) == 1, "Work is no longer ready to schedule.");
             assignments.create(new AssignmentRequest(p.workOrder(), p.employeeId(), p.machineId(), p.start(), p.end()), username);
         }
+        reviews.publish(id);
         store.audit(username, "SCHEDULE_PUBLISHED", "Schedule proposal", "Published " + draft.result().assignments().size() + " assignments from version " + draft.version());
     }
 }

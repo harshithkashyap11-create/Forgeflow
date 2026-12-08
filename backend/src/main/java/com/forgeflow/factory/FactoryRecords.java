@@ -39,7 +39,11 @@ final class FactoryRecords {
     record Dispatch(String reference) {}
     record FinancialInput(String kind, BigDecimal amount, LocalDate date, String reference) {}
     record Job(long id, String workOrder, long employeeId, long machineId, LocalDateTime scheduledStart,
-               LocalDateTime scheduledEnd, String status) {}
+               LocalDateTime scheduledEnd, String status, String operation, String skill) {
+        Job(long id, String workOrder, long employeeId, long machineId, LocalDateTime scheduledStart, LocalDateTime scheduledEnd, String status) {
+            this(id, workOrder, employeeId, machineId, scheduledStart, scheduledEnd, status, null, null);
+        }
+    }
     record Cost(String currency, BigDecimal quotedRevenue, BigDecimal estimatedOrderCost,
                 BigDecimal actualMaterialCost, BigDecimal actualConversionCost, BigDecimal actualDirectCost,
                 BigDecimal actualLabourCost, BigDecimal actualMachineCost,

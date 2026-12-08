@@ -79,6 +79,8 @@ class OrdersService {
         actor.require(actor.quality());
         var order = store.order(id);
         state("PRODUCED".equals(order.status()), "Only completed production can be inspected.");
+        state(store.jdbc.queryForObject("SELECT COUNT(*) FROM quality_inspections WHERE order_id=?", Integer.class, id)==0,
+            "Use quantity inspection to continue reviewing this order.");
         if (input.acceptedQuantity() < 0 || input.acceptedQuantity() > order.quantity()) {
             throw new IllegalArgumentException("Accepted quantity must be within the order quantity.");
         }
@@ -95,6 +97,8 @@ class OrdersService {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.operations("Dispatch"));
+        state(store.jdbc.queryForObject("SELECT COUNT(*) FROM shipments WHERE order_id=? AND status<>'CANCELLED'", Integer.class, id)==0,
+            "Continue dispatch from the existing shipment records.");
         state("PASSED".equals(store.order(id).status()), "Dispatch requires an accepted inspection for the full order.");
         store.jdbc.update("UPDATE factory_orders SET dispatch_ref=? WHERE id=?", reference, id);
         change(username, id, "DISPATCHED", reference);
@@ -108,6 +112,7 @@ class OrdersService {
         String currency = store.profile.operatingContext().currency();
         BigDecimal payments = total(id, "PAYMENT");
         BigDecimal expenses = total(id, "EXPENSE");
+        if (productEnquiries.isProductOrder(id)) return routedCost(order,currency,payments,expenses);
         long finished = (long) order.lengthMm() * order.quantity();
         var results = store.jdbc.query("""
             SELECT po.actual_material_cost, p.kerf_mm, p.status,
@@ -151,6 +156,33 @@ class OrdersService {
             null, null, null, null, null, finished, null, null, null, payments, expenses) : results.getFirst();
     }
 
+
+    private Cost routedCost(Order order,String currency,BigDecimal payments,BigDecimal expenses) {
+        long finished = store.jdbc.queryForObject("""
+            SELECT SUM(c.length_mm*c.quantity*o.quantity) FROM product_components c
+            JOIN product_order_specs s ON s.revision_id=c.revision_id JOIN factory_orders o ON o.id=s.order_id
+            WHERE s.order_id=?
+            """,Long.class,order.id());
+        BigDecimal material = store.jdbc.query("""
+            SELECT actual_material_cost FROM routed_batch_orders WHERE order_id=?
+            """, (r,n) -> r.getBigDecimal(1),order.id()).stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        return store.jdbc.queryForObject("""
+            SELECT SUM(r.active_seconds), SUM(r.active_seconds*COALESCE(c.labour_rate,600)),
+                SUM(r.active_seconds*COALESCE(c.machine_rate,0)) FROM routed_jobs j
+            JOIN assignments a ON a.work_order=j.work_order AND a.status='COMPLETED'
+            JOIN production_runs r ON r.assignment_id=a.id
+            LEFT JOIN factory_profile_revisions c ON c.revision=r.rate_revision WHERE j.order_id=?
+            """, (r,n) -> {
+            Long active = r.getObject(1,Long.class);
+            BigDecimal labour = allocatedCost(r.getBigDecimal(2),1,BigDecimal.ONE);
+            BigDecimal machine = allocatedCost(r.getBigDecimal(3),1,BigDecimal.ONE);
+            BigDecimal conversion = labour==null ? null : labour.add(machine);
+            BigDecimal direct = conversion==null || material==null ? null : material.add(conversion).add(expenses);
+            BigDecimal contribution = direct==null || !"DISPATCHED".equals(order.status()) ? null : order.sellingPrice().subtract(direct);
+            return new Cost(currency,order.sellingPrice(),order.quotedCost(),material,conversion,direct,labour,machine,
+                contribution,active,finished,null,null,null,payments,expenses);
+        },order.id());
+    }
 
     private BigDecimal allocatedCost(BigDecimal rateSeconds, long finishedLength, BigDecimal batchLength) {
         return rateSeconds == null ? null : rateSeconds.multiply(BigDecimal.valueOf(finishedLength))

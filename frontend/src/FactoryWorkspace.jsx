@@ -2,6 +2,12 @@ import React, { useEffect, useId, useState } from "react";
 import ProductCatalogue from "./ProductCatalogue.jsx";
 import OrderSelection from "./OrderSelection.jsx";
 import Procurement from "./Procurement.jsx";
+import FulfilmentPanel from "./FulfilmentPanel.jsx";
+import RoutedMaterial from "./RoutedMaterial.jsx";
+import BillingPanel from "./BillingPanel.jsx";
+import Sandbox from "./Sandbox.jsx";
+import ShopFloorReport from "./ShopFloorReport.jsx";
+import Executive from "./Executive.jsx";
 
 export function Field({ label, name, type = "text", value, options, optional, ...input }) {
   const id = useId();
@@ -141,24 +147,32 @@ function schedule(values) {
 
 function RepairPanel({ request, run, pending, load, scenario = false }) {
   const [draft, setDraft] = useState(null);
+  const [saved, setSaved] = useState(null);
   return <Panel title={scenario ? "Explore a scheduling disruption" : "Propose a schedule repair"}>
-    <p>{scenario ? "Informational only: no live records or planning version are changed." : "Preview a change before approval. Report an actual outage separately under disruptions; this preview only assumes the resource is unavailable."}</p>
-    <p>Use an employee or machine ID, or an assignment ID for a delayed job. Started and paused work stays protected. Repairs retain existing job durations.</p>
+    <p>{scenario ? "Informational only: no live records or planning version are changed." : "Preview a change before approval. Report an actual outage separately under disruptions. The selected assumption applies to this repair."}</p>
+    <p>Use an employee or machine ID, an order ID for material delay, or an assignment ID for timing changes. Started and paused work stays protected.</p>
     <Form label={scenario ? "Evaluate scenario" : "Preview repair"} busy={pending} onSave={async (v) => {
       setDraft(null);
       const data = await run(() => request(scenario ? "/factory/scheduling-scenario" : "/factory/repairs/preview", {
         method: "POST", body: JSON.stringify({ kind: v.kind, resourceId: whole(v.resourceId), delayedUntil: v.delayedUntil || null,
-          start: v.start, end: v.end, reason: v.reason }),
+          start: v.start, end: v.end, reason: v.reason, extraMinutes: v.extraMinutes ? Number(v.extraMinutes) : null }),
       }));
       setDraft(data);
     }}>
-      <Field label="Disruption" name="kind" options={[["EMPLOYEE", "Employee unavailable"], ["MACHINE", "Machine unavailable"], ["DELAY", "Delayed assignment"]]} />
-      <Field label="Employee, machine or assignment ID" name="resourceId" type="number" min="1" />
-      <Field label="Delayed start (only for a delayed assignment)" name="delayedUntil" type="datetime-local" optional />
+      <Field label="Disruption" name="kind" options={[["EMPLOYEE", "Employee unavailable"], ["MACHINE", "Machine unavailable"], ["DELAY", "Delayed assignment"], ["MATERIAL", "Material delay"], ["DURATION", "Extended operation"]]} />
+      <Field label="Employee, machine, order or assignment ID" name="resourceId" type="number" min="1" />
+      <Field label="Extra minutes for an extended operation" name="extraMinutes" type="number" min="1" max="1440" optional />
+      <Field label="Delayed start or material-ready time" name="delayedUntil" type="datetime-local" optional />
       <Field label="Window start (factory time)" name="start" type="datetime-local" value="2027-01-12T09:00" />
       <Field label="Window end (factory time)" name="end" type="datetime-local" value="2027-01-12T18:00" />
       <Field label="Reason or scenario assumption" name="reason" maxLength="250" />
     </Form>
+    {!scenario && <Action busy={pending} onClick={() => run(async () => setSaved(await request("/factory/repairs")))}>Show saved repairs</Action>}
+    {saved && <ul className="factory-list">{saved.map((row) => <li key={row.ID}>
+      <Action busy={pending} onClick={() => run(async () => setDraft(await request(`/factory/repairs/${row.ID}`)))}>
+        Repair from planning version {row.PLANNING_VERSION} · {row.PUBLISHED_AT ? "Published" : "Saved"}
+      </Action>
+    </li>)}</ul>}
     {draft && <div aria-live="polite">
       <p>Snapshot version {draft.version} · {draft.moved} assignments moved · {draft.unscheduled} jobs unscheduled.</p>
       {draft.result.limitReached && <p>Calculation stopped at its configured limit; feasibility is unknown for the remaining jobs.</p>}
@@ -190,8 +204,11 @@ export default function FactoryWorkspace({ auth, request }) {
     [auth.canProcure || receiving, "Procurement"],
     [canPlan || management, "Plans"],
     [true, "Production"],
+    [true, "Inbox"],
     [canPlan || management, "Scenario"],
+    [management, "Sandbox"],
     [management, "History"],
+    [auth.canViewFinance, "Executive"],
   ].filter(([visible]) => visible).map(([, name]) => name);
   const [tab, setTab] = useState(tabs[0]);
   const [data, setData] = useState(null);
@@ -201,6 +218,7 @@ export default function FactoryWorkspace({ auth, request }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [inbox, setInbox] = useState(null);
   const [selected, setSelected] = useState([]);
   const [products, setProducts] = useState([]);
   const [productEnquiries, setProductEnquiries] = useState({});
@@ -217,6 +235,7 @@ export default function FactoryWorkspace({ auth, request }) {
   const [financialHistory, setFinancialHistory] = useState({});
   const [suggestion, setSuggestion] = useState(null);
   const [scheduleDraft, setScheduleDraft] = useState(null);
+  const [savedSchedules, setSavedSchedules] = useState(null);
 
   async function refreshProducts() { setProducts(await request("/factory/products")); }
 
@@ -324,7 +343,7 @@ export default function FactoryWorkspace({ auth, request }) {
     {data && tab === "Orders" && <>
       {sales && <Panel title="New enquiry">
         {products.length > 0 && <label className="field">Enquiry type
-          <select className="form-select" value={enquiryType} onChange={(event) => setEnquiryType(event.target.value)}>
+          <select className="form-select" aria-label="Enquiry type" value={enquiryType} onChange={(event) => setEnquiryType(event.target.value)}>
             <option value="cutting">Cut-to-length pieces</option><option value="product">Manufactured product</option>
           </select>
         </label>}
@@ -348,6 +367,12 @@ export default function FactoryWorkspace({ auth, request }) {
           <Field label="Quantity" name="quantity" type="number" min="1" max="2000" value="2" />
         </Form>}
       </Panel>}
+      {auth.factoryManager && <Panel title="Inspection criteria">
+        <Form label="Add inspection criterion" busy={pending} onSave={(v) => post("/inspection-criteria", v, "Inspection criterion saved.")}>
+          <Field label="Criterion name" name="label" maxLength="100" />
+          <Field label="Inspection instruction" name="instruction" maxLength="250" />
+        </Form>
+      </Panel>}
       {!data.orders.length && <p>No orders recorded.</p>}
       {data.orders.map((order) => <Panel title={rowTitle(order)} key={order.id}>
         {order.productEnquiry ? <p>{order.quantity} products</p> :
@@ -367,16 +392,11 @@ export default function FactoryWorkspace({ auth, request }) {
         </Form>}
         {!order.productEnquiry && auth.canApproveQuote && order.status === "QUOTED" && <Action busy={pending}
           onClick={() => post(id(order) + "/approve", {}, "Order approved.")}>Approve quotation</Action>}
-        {auth.canInspect && order.status === "PRODUCED" && <Form label="Record inspection" busy={pending}
-          onSave={(v) => post(id(order) + "/inspect", { ...v, acceptedQuantity: whole(v.acceptedQuantity) }, "Inspection recorded.")}>
-          <Field label="Accepted pieces" name="acceptedQuantity" type="number" min="0" max={order.quantity} value={order.quantity} />
-          <Field label="Inspection notes" name="notes" maxLength="250" />
-        </Form>}
-        {shipping && order.status === "PASSED" && <Form label="Record dispatch" busy={pending}
-          onSave={(v) => post(id(order) + "/dispatch", v, "Order dispatched.")}>
-          <Field label="Dispatch reference" name="reference" maxLength="100" />
-        </Form>}
-        {order.status === "REJECTED" && <p>Dispatch is blocked because the full quantity did not pass inspection.</p>}
+        {["PRODUCED", "PASSED", "REJECTED", "DISPATCHED"].includes(order.status) &&
+          (auth.canInspect || shipping || sales || auth.canViewFinance) &&
+          <FulfilmentPanel request={request} orderId={order.id} auth={auth} Field={Field} Form={Form} refreshOrders={load} />}
+        {auth.canViewFinance && ["PRODUCED", "PASSED", "REJECTED", "DISPATCHED"].includes(order.status) &&
+          <BillingPanel request={request} orderId={order.id} auth={auth} Field={Field} Form={Form} amount={amount} />}
         {auth.canRecordFinance && order.sellingPrice != null && <Form label="Record payment or expense" busy={pending}
           onSave={(v) => post(id(order) + "/financial-records", { ...v, amount: asMoney(v.amount) }, "Financial record saved.")}>
           <Field label="Record type" name="kind" options={[["PAYMENT", "Customer payment"], ["EXPENSE", "Order expense"]]} />
@@ -408,9 +428,15 @@ export default function FactoryWorkspace({ auth, request }) {
     {data && tab === "Products" && <ProductCatalogue request={request} canPublish={auth.factoryManager} products={products} refreshProducts={refreshProducts} />}
 
     {data && tab === "Order selection" && <OrderSelection request={request}
-      orders={data.orders.filter((order) => order.productEnquiry && order.status === "QUOTED")} currency={currency} Field={Field} />}
+      orders={data.orders.filter((order) => order.productEnquiry && order.status === "QUOTED")} currency={currency} Field={Field} onPublished={load} />}
 
     {data && tab === "Procurement" && <Procurement request={request} auth={auth} Field={Field} Form={Form} currency={currency} />}
+
+    {data && tab === "Sandbox" && <Sandbox request={request}
+      orders={data.orders.filter((order) => order.productEnquiry && order.status === "QUOTED")}
+      products={products} currency={currency} Field={Field} />}
+
+    {data && tab === "Executive" && <Executive request={request} auth={auth} Field={Field} Form={Form} />}
 
     {data && tab === "Stock" && <>
       {receiving && <ReceiptPanel username={auth.username} request={request} run={run} pending={pending} load={load} currency={currency} />}
@@ -492,6 +518,21 @@ export default function FactoryWorkspace({ auth, request }) {
       </Panel>)}
     </>}
 
+    {data && tab === "Inbox" && <Panel title="Operational notifications">
+      <Action busy={pending} onClick={() => run(async () => setInbox(await request("/factory/notifications")))}>Load inbox</Action>
+      {inbox && (inbox.length > 0 ? <ul className="factory-list">{inbox.map((item) => {
+        const destination = ({ ASSIGNMENT: "Production", PRODUCTION: "Production", PROCUREMENT: "Procurement",
+          QUALITY: "Orders", DISPATCH: "Orders", ORDER: "Orders" })[item.KIND];
+        return <li key={item.ID}>{item.KIND.toLowerCase()} · {item.SUBJECT} · {item.READ_AT ? "Read" : "Unread"}
+          {tabs.includes(destination) && <Action busy={pending} onClick={() => setTab(destination)}>Open {destination}</Action>}
+          {!item.READ_AT && <Action busy={pending} onClick={() => run(async () => {
+            await request(`/factory/notifications/${item.ID}/read`, { method: "POST", body: "{}" });
+            setInbox(await request("/factory/notifications"));
+          })}>Mark as read</Action>}
+        </li>;
+      })}</ul> : <p>No notifications.</p>)}
+    </Panel>}
+
     {data && tab === "Production" && <>
       {canPlan && <RepairPanel request={request} run={run} pending={pending} load={load} />}
       {canPlan && <Panel title="Generate production schedule">
@@ -507,6 +548,12 @@ export default function FactoryWorkspace({ auth, request }) {
           <Field label="Window end (factory time)" name="end" type="datetime-local" value="2027-01-12T18:00" />
           <Field label="Estimated minutes per job" name="durationMinutes" type="number" min="1" max="1440" value={data.operatingContext.defaultOperationMinutes} />
         </Form>
+        <Action busy={pending} onClick={() => run(async () => setSavedSchedules(await request("/factory/schedules")))}>Show saved schedules</Action>
+        {savedSchedules && <ul className="factory-list">{savedSchedules.map((row) => <li key={row.ID}>
+          <Action busy={pending} onClick={() => run(async () => setScheduleDraft(await request(`/factory/schedules/${row.ID}`)))}>
+            Schedule from planning version {row.PLANNING_VERSION} · {row.PUBLISHED_AT ? "Published" : "Saved"}
+          </Action>
+        </li>)}</ul>}
         {scheduleDraft && <div aria-live="polite">
           <p>Snapshot version {scheduleDraft.version}. Review assignments before publishing.</p>
           {scheduleDraft.result.limitReached && <p>Calculation stopped at its configured limit; narrow the planning scope. This preview cannot be published.</p>}
@@ -538,6 +585,11 @@ export default function FactoryWorkspace({ auth, request }) {
           const rows = await request(`/factory/jobs/${job.id}/instructions`);
           setInstructions((data) => ({ ...data, [job.id]: rows }));
         })}>Show cutting instructions</Action>}
+        {(job.employeeId === auth.employeeId || auth.factoryManager || (canPlan && job.skill === "CUTTING")) &&
+          <ShopFloorReport request={request} auth={auth} job={job} Field={Field} Form={Form} />}
+        {job.operation && <p>Routed operation {job.operation} · {job.skill}</p>}
+        {job.operation && job.skill === "CUTTING" && (job.employeeId === auth.employeeId || auth.factoryManager) &&
+          <RoutedMaterial request={request} job={job} auth={auth} Field={Field} Form={Form} />}
         {instructions[job.id] && <ul className="factory-list">{instructions[job.id].map((row) =>
           <li key={`${row.stockId}:${row.orderId}`}>
             Stock #{row.stockId} · {row.material} · Cut {row.quantity} × {row.lengthMm} mm for order #{row.orderId}

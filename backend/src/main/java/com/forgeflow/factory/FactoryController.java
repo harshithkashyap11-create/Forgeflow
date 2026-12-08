@@ -27,9 +27,19 @@ class FactoryController {
     private final ProductEnquiries productEnquiries;
     private final OrderSelection orderSelection;
     private final Procurement procurement;
+    private final Fulfilment fulfilment;
+    private final Billing billing;
+    private final FactorySandbox sandbox;
+    private final ShopFloorReports reports;
+    private final ExecutiveReport executive;
 
     FactoryController(FactoryStore store, OrdersService orders, InventoryPlanningService inventory,
-                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement) {
+                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement, Fulfilment fulfilment, Billing billing, FactorySandbox sandbox, ShopFloorReports reports, ExecutiveReport executive) {
+        this.executive = executive;
+        this.reports = reports;
+        this.sandbox = sandbox;
+        this.billing = billing;
+        this.fulfilment = fulfilment;
         this.procurement = procurement;
         this.orderSelection = orderSelection;
         this.productEnquiries = productEnquiries;
@@ -52,9 +62,9 @@ class FactoryController {
         var orderRows = commercial || planning || dispatch || actor.quality() ? store.orders() : List.<Order>of();
         var productOrderIds = commercial ? new java.util.HashSet<>(
             store.jdbc.queryForList("SELECT order_id FROM product_order_specs", Long.class)) : java.util.Set.<Long>of();
-        var planIds = planning || management ? store.jdbc.queryForList("SELECT id FROM factory_plans ORDER BY id DESC", Long.class) : List.<Long>of();
+        var plans = planning || management ? store.plans() : List.<PlanView>of();
         return Map.of("zone", store.zone(), "operatingContext", store.profile.operatingContext(), "orders", orderRows.stream().map(order -> visibleOrder(order, commercial, productOrderIds.contains(order.id()))).toList(),
-            "plans", planIds.stream().map(store::plan).toList(),
+            "plans", plans,
             "stock", planning || actor.operations("Inventory") || management ? store.stock().stream()
                 .map(unit -> visibleStock(unit, actor.operations("Inventory") || management)).toList() : List.of(),
             "jobs", production.jobs(actor.username()), "disruptions", planning ? store.jdbc.queryForList(
@@ -129,6 +139,35 @@ class FactoryController {
     @PostMapping("/product-enquiries/{id}/quotes/{version}/{action}")
     ProductEnquiries.QuoteView decideProductQuote(Principal principal, @PathVariable long id, @PathVariable int version, @PathVariable String action) {
         return productEnquiries.transition(principal.getName(), id, version, action);
+    }
+
+    @GetMapping("/executive")
+    ExecutiveReport.Report executive(Principal principal,@RequestParam java.time.LocalDate from,@RequestParam java.time.LocalDate to) {
+        return executive.period(principal.getName(),from,to);
+    }
+
+    @PostMapping("/operating-expenses")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void operatingExpense(Principal principal,@RequestBody ExecutiveReport.Expense input) {
+        executive.expense(principal.getName(),input);
+    }
+
+    @PostMapping("/operating-expenses/{id}/reverse")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void reverseOperatingExpense(Principal principal,@PathVariable long id,@RequestBody Reason input) {
+        executive.reverse(principal.getName(),id,input);
+    }
+
+    @GetMapping("/sandbox")
+    List<FactorySandbox.Summary> scenarios(Principal principal) { return sandbox.list(principal.getName()); }
+
+    @GetMapping("/sandbox/{id}")
+    FactorySandbox.Scenario scenario(Principal principal,@PathVariable long id) { return sandbox.view(principal.getName(),id); }
+
+    @PostMapping("/sandbox")
+    @ResponseStatus(HttpStatus.CREATED)
+    FactorySandbox.Scenario simulate(Principal principal,@RequestBody FactorySandbox.Input input) {
+        return sandbox.run(principal.getName(),input);
     }
 
     @GetMapping("/order-selection")
@@ -208,6 +247,39 @@ class FactoryController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void orderApprove(Principal principal, @PathVariable long id) { orders.approve(principal.getName(), id); }
 
+    @GetMapping("/orders/{id}/fulfilment")
+    Fulfilment.Summary fulfilment(Principal principal, @PathVariable long id) {
+        return fulfilment.view(principal.getName(), id);
+    }
+
+    @PostMapping("/inspection-criteria")
+    @ResponseStatus(HttpStatus.CREATED)
+    Fulfilment.Criterion createInspectionCriterion(Principal principal, @RequestBody Fulfilment.CriterionInput input) {
+        return fulfilment.addCriterion(principal.getName(), input);
+    }
+
+    @PostMapping("/orders/{id}/quality")
+    Fulfilment.Summary inspectQuantity(Principal principal, @PathVariable long id, @RequestBody Fulfilment.Review input) {
+        return fulfilment.inspect(principal.getName(), id, input);
+    }
+
+    @PostMapping("/orders/{id}/rework")
+    Fulfilment.Summary recordRework(Principal principal, @PathVariable long id, @RequestBody Fulfilment.Rework input) {
+        return fulfilment.rework(principal.getName(), id, input);
+    }
+
+    @PostMapping("/orders/{id}/shipments")
+    @ResponseStatus(HttpStatus.CREATED)
+    Fulfilment.Summary reserveShipment(Principal principal, @PathVariable long id, @RequestBody Fulfilment.Reservation input) {
+        return fulfilment.reserve(principal.getName(), id, input);
+    }
+
+    @PostMapping("/orders/{id}/shipments/{shipmentId}/{action}")
+    Fulfilment.Summary shipmentAction(Principal principal, @PathVariable long id, @PathVariable long shipmentId,
+                                      @PathVariable String action, @RequestBody Fulfilment.ShipmentAction input) {
+        return fulfilment.transition(principal.getName(), id, shipmentId, action, input);
+    }
+
     @PostMapping("/orders/{id}/inspect")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void inspect(Principal principal, @PathVariable long id, @RequestBody Inspection input) { orders.inspect(principal.getName(), id, input); }
@@ -227,6 +299,31 @@ class FactoryController {
 
     @PostMapping("/orders/{id}/financial-records/{record}/reverse") @ResponseStatus(HttpStatus.CREATED)
     Map<String, Long> reverseFinancial(Principal principal, @PathVariable long id, @PathVariable long record, @RequestBody Reason input) { return orders.reverseFinancial(principal.getName(), id, record, input); }
+
+    @GetMapping("/orders/{id}/invoices")
+    Billing.Summary invoices(Principal principal,@PathVariable long id) { return billing.view(principal.getName(),id); }
+
+    @PostMapping("/orders/{id}/invoices")
+    @ResponseStatus(HttpStatus.CREATED)
+    Billing.Summary issueInvoice(Principal principal,@PathVariable long id,@RequestBody Billing.Issue input) {
+        return billing.issue(principal.getName(),id,input);
+    }
+
+    @PostMapping("/orders/{id}/invoices/{invoice}/payments")
+    @ResponseStatus(HttpStatus.CREATED)
+    Billing.Summary invoicePayment(Principal principal,@PathVariable long id,@PathVariable long invoice,@RequestBody Billing.Payment input) {
+        return billing.pay(principal.getName(),id,invoice,input);
+    }
+
+    @PostMapping("/orders/{id}/invoices/{invoice}/allocations")
+    Billing.Summary paymentAllocation(Principal principal,@PathVariable long id,@PathVariable long invoice,@RequestBody Billing.Allocation input) {
+        return billing.allocate(principal.getName(),id,invoice,input);
+    }
+
+    @PostMapping("/orders/{id}/invoices/{invoice}/reverse")
+    Billing.Summary reverseInvoice(Principal principal,@PathVariable long id,@PathVariable long invoice,@RequestBody Reason input) {
+        return billing.reverse(principal.getName(),id,invoice,input);
+    }
 
     @PostMapping("/stock")
     @ResponseStatus(HttpStatus.CREATED)
@@ -293,6 +390,66 @@ class FactoryController {
 
     @PostMapping("/jobs/{id}/reassign")
     Job reassign(Principal principal, @PathVariable long id, @RequestBody Reassignment input) { return production.reassign(principal.getName(), id, input); }
+
+    @GetMapping("/notifications")
+    List<Map<String,Object>> notifications(Principal principal) {
+        return store.notifications.inbox(actor(principal).username());
+    }
+
+    @PostMapping("/notifications/{id}/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void readNotification(Principal principal,@PathVariable long id) {
+        if (!store.notifications.read(actor(principal).username(),id))
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Notification was not found.");
+    }
+
+    @GetMapping("/jobs/{id}/reports")
+    ShopFloorReports.Report jobReports(Principal principal,@PathVariable long id) {
+        return reports.view(principal.getName(),id);
+    }
+
+    @PostMapping("/jobs/{id}/progress")
+    ShopFloorReports.Report jobProgress(Principal principal,@PathVariable long id,@RequestBody ShopFloorReports.Progress input) {
+        return reports.progress(principal.getName(),id,input);
+    }
+
+    @PostMapping("/jobs/{id}/issues")
+    ShopFloorReports.Report jobIssue(Principal principal,@PathVariable long id,@RequestBody ShopFloorReports.Issue input) {
+        return reports.issue(principal.getName(),id,input);
+    }
+
+    @PostMapping("/jobs/{id}/issues/{issue}/resolve")
+    ShopFloorReports.Report resolveIssue(Principal principal,@PathVariable long id,@PathVariable long issue,@RequestBody Reason input) {
+        return reports.resolve(principal.getName(),id,issue,input);
+    }
+
+    @PostMapping("/jobs/{id}/review")
+    ShopFloorReports.Report reviewJob(Principal principal,@PathVariable long id,@RequestBody Reason input) {
+        return reports.review(principal.getName(),id,input);
+    }
+
+    @GetMapping("/jobs/{id}/material")
+    RoutedProduction.MaterialWork jobMaterial(Principal principal, @PathVariable long id) {
+        return production.materialWork(principal.getName(),id);
+    }
+
+    @PostMapping("/jobs/{id}/material/{stockId}")
+    RoutedProduction.Measurement measureJobMaterial(Principal principal, @PathVariable long id, @PathVariable long stockId,
+                                                     @RequestBody RoutedProduction.Measurement input) {
+        return production.measure(principal.getName(),id,stockId,input);
+    }
+
+    @GetMapping("/schedules")
+    List<Map<String,Object>> scheduleHistory(Principal principal) { return scheduling.saved(principal.getName()); }
+
+    @GetMapping("/schedules/{id}")
+    ScheduleProposalService.Draft savedSchedule(Principal principal,@PathVariable String id) { return scheduling.saved(principal.getName(),id); }
+
+    @GetMapping("/repairs")
+    List<Map<String,Object>> repairHistory(Principal principal) { return repairs.saved(principal.getName()); }
+
+    @GetMapping("/repairs/{id}")
+    RepairProposalService.Draft savedRepair(Principal principal,@PathVariable String id) { return repairs.saved(principal.getName(),id); }
 
     @PostMapping("/jobs/{id}/transition/{action}")
     Job transition(Principal principal, @PathVariable long id, @PathVariable String action) {

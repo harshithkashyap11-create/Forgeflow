@@ -3,6 +3,7 @@ package com.forgeflow.assignments;
 import com.forgeflow.concurrency.PlanningLockRepository;
 import com.forgeflow.factorytime.FactoryTime;
 import com.forgeflow.factorytime.FactoryCalendar;
+import com.forgeflow.notifications.OperationNotifications;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -23,8 +24,10 @@ public class AssignmentService {
   private final PlanningLockRepository lock;
   private final FactoryTime time;
   private final FactoryCalendar calendar;
+  private final OperationNotifications notifications;
 
-  public AssignmentService(JdbcTemplate jdbc, PlanningLockRepository lock, FactoryTime time, FactoryCalendar calendar) {
+  public AssignmentService(JdbcTemplate jdbc, PlanningLockRepository lock, FactoryTime time, FactoryCalendar calendar, OperationNotifications notifications) {
+    this.notifications = notifications;
     this.calendar = calendar;
     this.time = time;
     this.jdbc = jdbc;
@@ -120,6 +123,7 @@ public class AssignmentService {
         id,
         request.workOrder(),
         actor, time.now());
+    notifications.assigned(id, request.employeeId(), request.workOrder());
     lock.incrementVersion();
     return new Assignment(
         id,
@@ -152,9 +156,11 @@ public class AssignmentService {
       throw new IllegalStateException("An existing commitment lacks instant values; stop writers and complete the migration.");
     var employees =
         jdbc.queryForList(
-            "SELECT skill, shift_start, shift_end FROM employees WHERE id = ? AND department ="
-                + " 'Cutting'",
-            r.employeeId());
+            """
+            SELECT skill,shift_start,shift_end FROM employees WHERE id=?
+            AND (department='Cutting' OR EXISTS (SELECT 1 FROM routed_jobs WHERE work_order=?))
+            """,
+            r.employeeId(), r.workOrder());
     var machines =
         jdbc.queryForList("SELECT skill, active FROM machines WHERE id = ?", r.machineId());
     var orders =

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 
-export default function OrderSelection({ request, orders, currency, Field }) {
+export default function OrderSelection({ request, orders, currency, Field, onPublished }) {
   const [priority, setPriority] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [review, setReview] = useState(null);
@@ -72,9 +72,15 @@ export default function OrderSelection({ request, orders, currency, Field }) {
       <p>Single-capacity model optimum {fmt.format(review.assessment.knapsack.contributionCents / 100)} ·
         Sequential baseline {fmt.format(review.assessment.sequential.contributionCents / 100)}</p>
       <ul className="factory-list">{review.assessment.candidates.map((row) => <li key={row.orderId}>
-        #{row.orderId} · {row.recommendation.toLowerCase()} · {row.minutes} min · {fmt.format(row.expectedContribution)} · {row.reason}
+        #{row.orderId} · {row.recommendation.toLowerCase()} · {row.minutes} min · {fmt.format(row.expectedContribution)} contribution{row.estimatedCost != null && ` · ${fmt.format(row.estimatedCost)} cost`} · {row.reason}
       </li>)}</ul>
       {review.assessment.issues.length > 0 && <ul className="factory-list">{review.assessment.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>}
+      {!!review.assessment.packing?.length && <details><summary>Proposed stock and cuts</summary>
+        <ul className="factory-list">{review.assessment.packing.map((bar) => <li key={bar.stockId}>
+          Stock #{bar.stockId} · {bar.cuts.map((cut) =>
+            `Order #${cut.orderId} ${cut.component}, ${cut.quantity} × ${cut.length} mm`).join(" · ")} · {bar.tailMm} mm tail
+        </li>)}</ul>
+      </details>}
       {review.assessment.schedule.length > 0 && <details><summary>Proposed operation slots</summary>
         <ul className="factory-list">{review.assessment.schedule.map((slot) => <li key={slot.workOrder}>
           {slot.workOrder} · Employee #{slot.employeeId} · Machine #{slot.machineId} · {slot.start} to {slot.end}
@@ -82,8 +88,11 @@ export default function OrderSelection({ request, orders, currency, Field }) {
       </details>}
       {review.approver ? <p>Approved by {review.approver}</p> : review.assessment.feasible &&
         <button type="button" className="btn primary-btn" disabled={pending} onClick={() => run(
-          () => request(`/factory/order-selection/${review.id}/approve`, { method: "POST", body: "{}" }),
-          "Selected product orders confirmed.")}>Approve and confirm selected orders</button>}
+          async () => {
+            const approved = await request(`/factory/order-selection/${review.id}/approve`, { method: "POST", body: "{}" });
+            await onPublished();
+            return approved;
+          }, "Selected orders confirmed and production schedule published.")}>Confirm and publish production</button>}
     </section>}
   </>;
 }

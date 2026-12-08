@@ -7,6 +7,7 @@ import com.forgeflow.concurrency.PlanningLockRepository;
 import com.forgeflow.factorytime.FactoryTime;
 import com.forgeflow.factorytime.FactoryCalendar;
 import com.forgeflow.workforce.FactoryProfile;
+import com.forgeflow.notifications.OperationNotifications;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
@@ -30,9 +31,11 @@ class FactoryStore {
     final FactoryAccess access;
     private final FactoryTime time;
     final FactoryProfile profile;
+    final OperationNotifications notifications;
 
     FactoryStore(JdbcTemplate jdbc, PlanningLockRepository lock, FactoryAccess access,
-                 FactoryTime time, FactoryProfile profile) {
+                 FactoryTime time, FactoryProfile profile, OperationNotifications notifications) {
+        this.notifications = notifications;
         this.profile = profile;
         this.jdbc = jdbc;
         this.lock = lock;
@@ -47,6 +50,15 @@ class FactoryStore {
     void audit(String actor, String action, String subject, String detail) {
         jdbc.update("INSERT INTO factory_audit (actor, action, subject, detail, recorded_at) VALUES (?,?,?,?,?)",
             actor, action, subject, detail, now());
+        String kind = switch (action) {
+            case "PRODUCT_QUOTE_CREATED", "PRODUCT_QUOTE_ACCEPTED", "PRODUCT_ORDER_CONFIRMED", "QUOTE_RECORDED" -> "ORDER";
+            case "PURCHASE_REQUESTED", "PURCHASE_APPROVED", "PURCHASE_RECEIPT_RECORDED" -> "PROCUREMENT";
+            case "QUALITY_RECORDED", "QUALITY_REWORK_COMPLETED" -> "DISPATCH";
+            case "ROUTED_PLAN_PUBLISHED", "JOB_IN_PROGRESS", "DISRUPTION_REPORTED", "JOB_ISSUE_REPORTED" -> "PRODUCTION";
+            case "ROUTED_ORDER_PRODUCED" -> "QUALITY";
+            default -> null;
+        };
+        if (kind != null) notifications.route(kind, subject, action + ":" + subject + ":" + lock.version());
     }
 
     void movement(long stock, Long plan, String action, String actor) {
@@ -120,30 +132,53 @@ class FactoryStore {
                 r.getString(5)), id), "Cutting plan");
     }
 
+    List<PlanView> plans() { return readPlans(0); }
+
     PlanView plan(long id) {
-        var header = header(id);
-        var orders = jdbc.queryForList("SELECT order_id FROM plan_orders WHERE plan_id=? ORDER BY order_id", Long.class, id);
-        Map<Long, Map<Long, Integer>> cuts = new java.util.HashMap<>();
-        jdbc.query("SELECT stock_id, order_id, quantity FROM plan_cuts WHERE plan_id=?", r -> {
-            cuts.computeIfAbsent(r.getLong(1), ignored -> new java.util.TreeMap<>()).put(r.getLong(2), r.getInt(3));
-        }, id);
-        var bars = jdbc.query("""
-            SELECT b.stock_id, s.length_mm, b.remnant_mm FROM plan_bars b
-            JOIN stock_units s ON s.id=b.stock_id WHERE b.plan_id=? ORDER BY b.stock_id
-            """, (r, n) -> new StockCutting.Bar(r.getLong(1), r.getInt(2), r.getInt(3), cuts.get(r.getLong(1))), id);
-        int remnantMinimum = jdbc.queryForObject("""
-            SELECT COALESCE(c.remnant_min_mm,1) FROM factory_plans p
-            LEFT JOIN factory_profile_revisions c ON c.revision=p.profile_revision WHERE p.id=?
-            """, Integer.class, id);
-        return new PlanView(header, orders, bars, remnantMinimum);
+        if (id <= 0) throw new IllegalArgumentException("Choose a valid cutting plan.");
+        return one(readPlans(id), "Cutting plan");
+    }
+
+    private List<PlanView> readPlans(long id) {
+        record Header(PlanHeader plan, int minimum) {}
+        var headers = jdbc.query("""
+            SELECT p.id,p.status,p.strategy,p.saved_version,p.kerf_mm,p.work_order,COALESCE(c.remnant_min_mm,1)
+            FROM factory_plans p LEFT JOIN factory_profile_revisions c ON c.revision=p.profile_revision
+            WHERE (?=0 OR p.id=?) ORDER BY p.id DESC
+            """, (r,n) -> new Header(new PlanHeader(r.getLong(1),r.getString(2),r.getString(3),r.getLong(4),
+                r.getInt(5),r.getString(6)),r.getInt(7)),id,id);
+        if (headers.isEmpty()) return List.of();
+        var orders = new java.util.HashMap<Long,List<Long>>();
+        jdbc.query("SELECT plan_id,order_id FROM plan_orders WHERE (?=0 OR plan_id=?) ORDER BY order_id",r->{
+            orders.computeIfAbsent(r.getLong(1),ignored->new java.util.ArrayList<>()).add(r.getLong(2));
+        },id,id);
+        record BarKey(long plan,long stock) {}
+        var cuts = new java.util.HashMap<BarKey,Map<Long,Integer>>();
+        jdbc.query("SELECT plan_id,stock_id,order_id,quantity FROM plan_cuts WHERE (?=0 OR plan_id=?)",r->{
+            var key=new BarKey(r.getLong(1),r.getLong(2));
+            cuts.computeIfAbsent(key,ignored->new java.util.TreeMap<>()).put(r.getLong(3),r.getInt(4));
+        },id,id);
+        var bars = new java.util.HashMap<Long,List<StockCutting.Bar>>();
+        jdbc.query("""
+            SELECT b.plan_id,b.stock_id,s.length_mm,b.remnant_mm FROM plan_bars b
+            JOIN stock_units s ON s.id=b.stock_id WHERE (?=0 OR b.plan_id=?) ORDER BY b.stock_id
+            """,r->{
+            var key=new BarKey(r.getLong(1),r.getLong(2));
+            bars.computeIfAbsent(key.plan(),ignored->new java.util.ArrayList<>()).add(
+                new StockCutting.Bar(key.stock(),r.getInt(3),r.getInt(4),cuts.getOrDefault(key,Map.of())));
+        },id,id);
+        return headers.stream().map(header->new PlanView(header.plan(),
+            List.copyOf(orders.getOrDefault(header.plan().id(),List.of())),
+            List.copyOf(bars.getOrDefault(header.plan().id(),List.of())),header.minimum())).toList();
     }
 
     Job job(long id) {
         return one(jdbc.query("""
-            SELECT id, work_order, employee_id, machine_id, scheduled_start, scheduled_end, status
-            FROM assignments WHERE id=?
+            SELECT a.id,a.work_order,a.employee_id,a.machine_id,a.scheduled_start,a.scheduled_end,a.status,j.operation_code,w.required_skill
+            FROM assignments a JOIN work_orders w ON w.code=a.work_order
+            LEFT JOIN routed_jobs j ON j.work_order=a.work_order WHERE a.id=?
             """, (r, n) -> new Job(r.getLong(1), r.getString(2), r.getLong(3), r.getLong(4),
-                r.getTimestamp(5).toLocalDateTime(), r.getTimestamp(6).toLocalDateTime(), r.getString(7)), id), "Assignment");
+                r.getTimestamp(5).toLocalDateTime(), r.getTimestamp(6).toLocalDateTime(), r.getString(7), r.getString(8), r.getString(9)), id), "Assignment");
     }
 
     static <T> T one(List<T> rows, String label) {

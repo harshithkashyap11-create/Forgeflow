@@ -290,7 +290,7 @@ function Login({ signIn, error, busy, demo }) {
             disabled={busy}
             onClick={() => signIn("manager", "forgeflow-demo")}
           >
-            Open demo as manager <span>↗</span>
+            Open demo as manager <span aria-hidden="true">↗</span>
           </button>
           <small>This demo uses fictional data.</small></>}
         </form>

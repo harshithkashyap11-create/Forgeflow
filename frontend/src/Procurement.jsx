@@ -74,7 +74,7 @@ export default function Procurement({ request, auth, Field, Form, currency }) {
         <label className="field">Purchase supplier<select className="form-select" value={selectedSupplier} onChange={(event) => {
           setSupplier(event.target.value); setLines([]); setShortages(null);
         }}>{supplierOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-        <label className="field">Product enquiry or order<select className="form-select" value={linkedOrder} onChange={(event) => {
+        <label className="field">Product enquiry or order<select className="form-select" aria-label="Product enquiry or order" value={linkedOrder} onChange={(event) => {
           setLinkedOrder(event.target.value); setShortages(null);
         }}>
           <option value="">General stock purchase</option>

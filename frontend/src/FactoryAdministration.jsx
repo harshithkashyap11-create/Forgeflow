@@ -96,7 +96,7 @@ export default function FactoryAdministration({ request, employees, onCatalog, l
       }}>
         <div className="factory-fields">
           <label className="field factory-field"><span>Catalog</span>
-            <select className="form-select" value={kind} onChange={(event) => setKind(event.target.value)}>
+            <select className="form-select" aria-label="Catalog" value={kind} onChange={(event) => setKind(event.target.value)}>
               <option value="departments">Departments</option><option value="skills">Skills</option>
               <option value="shifts">Shifts</option>
             </select>

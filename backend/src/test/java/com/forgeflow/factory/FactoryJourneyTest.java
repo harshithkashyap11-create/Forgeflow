@@ -89,7 +89,7 @@ class FactoryJourneyTest {
             INSERT INTO factory_profile_revisions (name,address,currency,operating_status,remnant_min_mm,effective_epoch,actor)
             VALUES ('Fictional Works','Test address','INR','ACTIVE',100,2,'test')
             """);
-        long job = field(send("manager", "/plans/" + plan + "/assign", schedule("15:00", "16:00"))
+        long job = field(send("manager", "/plans/" + plan + "/assign", Map.of("employeeId",1,"machineId",1,"start","2027-01-13T15:00:00","end","2027-01-13T16:00:00"))
             .andExpect(status().isCreated()), "id");
         send("worker", "/jobs/" + job + "/transition/start", Map.of()).andExpect(status().isOk());
         send("worker", "/jobs/" + job + "/transition/complete", Map.of()).andExpect(status().isOk());

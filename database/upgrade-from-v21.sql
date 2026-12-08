@@ -1,0 +1,17 @@
+WHENEVER OSERROR EXIT FAILURE ROLLBACK
+WHENEVER SQLERROR EXIT SQL.SQLCODE ROLLBACK
+@@migrations/V022__factory_sandbox.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (22,'Versioned isolated Factory Sandbox');
+COMMIT;
+@@migrations/V023__production_reporting.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (23,'Production progress, reviews, issues and notifications');
+COMMIT;
+@@migrations/V024__durable_schedule_reviews.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (24,'Durable schedule and repair review versions');
+COMMIT;
+@@migrations/V025__executive_cost_reporting.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (25,'Executive period costs and reporting indexes');
+COMMIT;
+@@migrations/V026__audit_invariants.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (26,'Independent PL/SQL operational reconciliation');
+COMMIT;

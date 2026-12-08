@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ProductCatalogueTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test void rejectsCyclicRoutesBeforeCreatingAProductRevision() throws Exception {
         publish("CYCLE", "Fictional cycle", List.of("CHECK")).andExpect(status().isBadRequest());
@@ -84,6 +85,96 @@ class ProductCatalogueTest {
             .andExpect(status().isOk()).andExpect(jsonPath("$.approver").value("manager"));
         mvc.perform(get("/api/v1/factory/product-enquiries/" + order).with(httpBasic("sales", "forgeflow-demo")))
             .andExpect(status().isOk()).andExpect(jsonPath("$.quotations[0].status").value("CONFIRMED"));
+        var jobs = jdbc.queryForList("""
+            SELECT a.id FROM assignments a JOIN routed_jobs j ON j.work_order=a.work_order
+            WHERE j.order_id=? ORDER BY a.start_epoch
+            """, Long.class, order);
+        org.assertj.core.api.Assertions.assertThat(jobs).hasSize(2);
+        send("worker", "/jobs/" + jobs.get(1) + "/transition/start", Map.of()).andExpect(status().isConflict());
+        for (int index = 0; index < jobs.size(); index++) {
+            long job = jobs.get(index);
+            send("worker", "/jobs/" + job + "/transition/start", Map.of()).andExpect(status().isOk());
+            if (index == jobs.size() - 1) {
+                send("worker", "/jobs/" + job + "/transition/complete", Map.of()).andExpect(status().isConflict());
+                long stock = jdbc.queryForObject("SELECT stock_id FROM routed_batch_bars WHERE batch_id=?", Long.class, review);
+                var output = Map.of("orderId",order,"component","FRAME-LEG","length",1200,"quantity",4);
+                send("worker", "/jobs/" + job + "/material/" + stock,
+                    Map.of("reusableMm",1188,"scrapMm",0,"lossMm",12,"outputs",List.of(output))).andExpect(status().isOk());
+            }
+            send("worker", "/jobs/" + job + "/transition/complete", Map.of()).andExpect(status().isOk());
+        }
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject("SELECT status FROM factory_orders WHERE id=?", String.class, order))
+            .isEqualTo("PRODUCED");
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+            "SELECT actual_material_cost FROM routed_batch_orders WHERE order_id=?", java.math.BigDecimal.class, order))
+            .isEqualByComparingTo("481.20");
+        long criterion = id(send("manager","/inspection-criteria",Map.of("label","Frame dimensions", "instruction","Check length and corners")));
+        send("supervisor","/orders/"+order+"/quality",Map.of("criteriaId",criterion,"kind","INITIAL",
+            "accepted",1,"rejected",0,"rework",1,"defect","Corner fit","notes","One unit needs rework"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.availableToShip").value(1));
+        send("dispatch","/orders/"+order+"/shipments",Map.of("reference","PRODUCT-OVER","quantity",2))
+            .andExpect(status().isConflict());
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        long shipmentId;
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var futures = List.of("PRODUCT-ONE","PRODUCT-TWO").stream().map(reference -> workers.submit(() -> {
+                gate.await();
+                return send("dispatch","/orders/"+order+"/shipments",Map.of("reference",reference,"quantity",1)).andReturn();
+            })).toList();
+            gate.countDown();
+            var results = new java.util.ArrayList<org.springframework.test.web.servlet.MvcResult>();
+            for (var future : futures) results.add(future.get(20,java.util.concurrent.TimeUnit.SECONDS));
+            org.assertj.core.api.Assertions.assertThat(results.stream().map(result -> result.getResponse().getStatus()))
+                .containsExactlyInAnyOrder(201,409);
+            var success=results.stream().filter(result -> result.getResponse().getStatus()==201).findFirst().orElseThrow();
+            shipmentId=json.readTree(success.getResponse().getContentAsString()).get("shipments").get(0).get("id").asLong();
+        }
+        send("dispatch","/orders/"+order+"/shipments/"+shipmentId+"/ship",Map.of()).andExpect(status().isOk());
+        String today=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString();
+        send("dispatch","/orders/"+order+"/shipments/"+shipmentId+"/deliver",Map.of("deliveryDate",today))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.delivered").value(1));
+        send("supervisor","/orders/"+order+"/rework",Map.of("quantity",1,"reason","Aligned corner"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.readyToReinspect").value(1));
+        send("supervisor","/orders/"+order+"/quality",Map.of("criteriaId",criterion,"kind","REWORK",
+            "accepted",1,"rejected",0,"rework",0,"notes","Rework passes")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.availableToShip").value(1));
+        var billed=send("manager","/orders/"+order+"/invoices",Map.of("reference","PRODUCT-INVOICE","quantity",1))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.receivables").value(2000)).andReturn();
+        long invoice=json.readTree(billed.getResponse().getContentAsString()).get("invoices").get(0).get("id").asLong();
+        var payment=Map.of("reference","PRODUCT-PAYMENT","amount","750.00","date",today);
+        send("manager","/orders/"+order+"/invoices/"+invoice+"/payments",payment)
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.receivables").value(1250));
+        send("manager","/orders/"+order+"/invoices/"+invoice+"/payments",payment).andExpect(status().isConflict());
+        mvc.perform(get("/api/v1/factory/orders/"+order+"/cost").with(httpBasic("manager","forgeflow-demo")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.actualMaterialCost").value(481.20))
+            .andExpect(jsonPath("$.paymentsReceived").value(750));
+        mvc.perform(get("/api/v1/factory/executive").with(httpBasic("executive","forgeflow-demo"))
+                .param("from",today).param("to",today))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.revenue").value(2000))
+            .andExpect(jsonPath("$.receivables").value(1250)).andExpect(jsonPath("$.material.INPUT_MM").value(6000));
+
+    }
+
+    @Test void sandboxKeepsThePlanningVersionAndOperationalTablesUnchanged() throws Exception {
+        long version = id(publish("SANDBOX-FRAME", "Scenario frame", List.of()).andExpect(status().isCreated()));
+        send("inventory", "/stock", Map.of("material","AL-30","origin","SCENARIO-LOT","lengthMm",6000,"units",1,
+            "unitCost","600.00","receiptReference","CATALOGUE-SCENARIO","grade","6063","profile","30 MM TUBE"))
+            .andExpect(status().isCreated());
+        long planning = jdbc.queryForObject("SELECT planning_version FROM factory_planning_state WHERE factory_id=1",Long.class);
+        var tables = List.of("factory_orders","stock_units","assignments","invoices","stock_movements","order_financial_records");
+        var before = tables.stream().map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table,Long.class)).toList();
+        var request = Map.of("name","Higher material cost","allowRemnants",false,"materialPriceMultiplier","1.50",
+            "baseline",Map.of("priority",List.of(),"capacityMinutes",120,"kerfMm",3,"start","2036-01-06T09:00:00","end","2036-01-06T18:00:00"),
+            "newOrder",Map.of("productRevision",version,"quantity",2,"deliveryDate","2036-01-19","price","5000.00","otherDirectCost","25.00"));
+        long scenario=id(send("executive","/sandbox",request).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.report.status").value("BEST_VERIFIED_FEASIBLE_CANDIDATE"))
+            .andExpect(jsonPath("$.report.alternatives[0].assessment.knapsack.contributionCents").value(399500)));
+        mvc.perform(get("/api/v1/factory/sandbox/"+scenario).with(httpBasic("executive","forgeflow-demo")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.planningVersion").value(planning));
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+            "SELECT planning_version FROM factory_planning_state WHERE factory_id=1",Long.class)).isEqualTo(planning);
+        org.assertj.core.api.Assertions.assertThat(tables.stream().map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table,Long.class)).toList())
+            .isEqualTo(before);
     }
 
     private org.springframework.test.web.servlet.ResultActions send(String who, String path, Object data) throws Exception {

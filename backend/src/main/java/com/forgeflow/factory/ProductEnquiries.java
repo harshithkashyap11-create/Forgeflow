@@ -15,6 +15,7 @@ import static com.forgeflow.factory.FactoryStore.*;
 @Service
 class ProductEnquiries {
     record Request(String customer, int quantity, long productRevision, LocalDate deliveryDate) {}
+    record Hypothetical(long productRevision, int quantity, LocalDate deliveryDate, BigDecimal price, BigDecimal otherDirectCost) {}
     record QuoteRequest(BigDecimal price, BigDecimal otherDirectCost, LocalDate validUntil) {}
     record Requirement(String code, String material, String grade, String profile, int lengthMm, long quantity) {}
     record Detail(long id, String customer, int quantity, long productRevision, String productName, LocalDate deliveryDate,
@@ -22,6 +23,7 @@ class ProductEnquiries {
     record QuoteView(int version, String status, LocalDate validUntil, BigDecimal price, BigDecimal materialCost, BigDecimal labourCost,
                      BigDecimal machineCost, BigDecimal otherDirectCost, BigDecimal totalCost, long planningVersion) {}
     private record Spec(long revision, LocalDate delivery) {}
+    private record Estimate(BigDecimal material, BigDecimal labour, BigDecimal machine) {}
     private record Rates(BigDecimal labour, BigDecimal machine) {}
 
     private final FactoryStore store;
@@ -74,15 +76,9 @@ class ProductEnquiries {
         if (prior != null) state(List.of("DRAFT","APPROVED","REJECTED").contains(prior.status()),
             "Accepted, cancelled or confirmed quotations cannot be amended.");
         var product = products.revision(details.productRevision());
-        BigDecimal material = product.components().stream().map(part -> part.materialCostPerMeter().multiply(
-            BigDecimal.valueOf((long) part.lengthMm() * part.quantity() * details.quantity(), 3)))
-            .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
         var revision = store.profile.currentRevision();
-        var rates = revision == null ? new Rates(BigDecimal.valueOf(600), BigDecimal.ZERO) :
-            store.jdbc.queryForObject("SELECT labour_rate,machine_rate FROM factory_profile_revisions WHERE revision=?",
-                (r, n) -> new Rates(r.getBigDecimal(1), r.getBigDecimal(2)), revision);
-        long minutes = product.operations().stream().mapToLong(step -> step.minutesPerUnit() * (long) details.quantity()).sum();
-        BigDecimal labour = rateCost(rates.labour(), minutes), machine = rateCost(rates.machine(), minutes);
+        var estimate = estimate(product, details.quantity(), revision);
+        BigDecimal material = estimate.material(), labour = estimate.labour(), machine = estimate.machine();
         money(material.add(labour).add(machine).add(other));
         int version = prior == null ? 1 : prior.version() + 1;
         if (prior != null && !prior.status().equals("REJECTED"))
@@ -177,6 +173,35 @@ class ProductEnquiries {
             """, (r, n) -> new QuoteView(r.getInt(1), r.getString(2), r.getDate(3).toLocalDate(), r.getBigDecimal(4),
                 r.getBigDecimal(5), r.getBigDecimal(6), r.getBigDecimal(7), r.getBigDecimal(8),
                 r.getBigDecimal(5).add(r.getBigDecimal(6)).add(r.getBigDecimal(7)).add(r.getBigDecimal(8)), r.getLong(9)), orderId);
+    }
+
+    Detail hypothetical(Hypothetical input) {
+        if (input.quantity()<1 || input.quantity()>2000 || input.deliveryDate()==null ||
+            input.deliveryDate().isBefore(today()) || input.deliveryDate().getYear()>9998)
+            throw new IllegalArgumentException("Use a valid hypothetical quantity and delivery date.");
+        var product = products.revision(input.productRevision());
+        var estimate = estimate(product,input.quantity(),store.profile.currentRevision());
+        var price = money(input.price());
+        var other = money(input.otherDirectCost());
+        var total = money(estimate.material().add(estimate.labour()).add(estimate.machine()).add(other));
+        var quote = new QuoteView(1,"ACCEPTED",input.deliveryDate(),price,estimate.material(),estimate.labour(),estimate.machine(),
+            other,total,store.lock.version());
+        var requirements = product.components().stream().map(part -> new Requirement(part.code(),part.material(),part.grade(),part.profile(),
+            part.lengthMm(),part.quantity()*(long)input.quantity())).toList();
+        return new Detail(-1,"Hypothetical customer",input.quantity(),product.id(),product.name(),input.deliveryDate(),
+            requirements,product.operations(),List.of(quote),List.of());
+    }
+
+    private Estimate estimate(ProductCatalogue.Revision product,int quantity,Long revision) {
+        BigDecimal material = product.components().stream().map(part -> part.materialCostPerMeter().multiply(
+            BigDecimal.valueOf((long) part.lengthMm() * part.quantity() * quantity, 3)))
+            .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
+        var rates = revision == null ? new Rates(BigDecimal.valueOf(600), BigDecimal.ZERO) :
+            store.jdbc.queryForObject("SELECT labour_rate,machine_rate FROM factory_profile_revisions WHERE revision=?",
+                (r, n) -> new Rates(r.getBigDecimal(1), r.getBigDecimal(2)), revision);
+        long minutes = product.operations().stream().mapToLong(step -> step.minutesPerUnit() * (long) quantity).sum();
+        BigDecimal labour = rateCost(rates.labour(), minutes), machine = rateCost(rates.machine(), minutes);
+        return new Estimate(material,labour,machine);
     }
 
     private LocalDate today() {

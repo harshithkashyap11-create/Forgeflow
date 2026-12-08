@@ -43,3 +43,27 @@ COMMIT;
 @@V018__procurement.sql
 INSERT INTO forgeflow_schema_history(version_no,description) VALUES (18,'Suppliers, purchase orders and inspected receipts');
 COMMIT;
+@@V019__routed_production.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (19,'Routed production batches and material reservations');
+COMMIT;
+@@V020__quality_and_fulfilment.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (20,'Quality disposition and partial fulfilment');
+COMMIT;
+@@V021__invoices.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (21,'Invoices and payment allocations');
+COMMIT;
+@@V022__factory_sandbox.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (22,'Versioned isolated Factory Sandbox');
+COMMIT;
+@@V023__production_reporting.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (23,'Production progress, reviews, issues and notifications');
+COMMIT;
+@@V024__durable_schedule_reviews.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (24,'Durable schedule and repair review versions');
+COMMIT;
+@@V025__executive_cost_reporting.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (25,'Executive period costs and reporting indexes');
+COMMIT;
+@@V026__audit_invariants.sql
+INSERT INTO forgeflow_schema_history(version_no,description) VALUES (26,'Independent PL/SQL operational reconciliation');
+COMMIT;
