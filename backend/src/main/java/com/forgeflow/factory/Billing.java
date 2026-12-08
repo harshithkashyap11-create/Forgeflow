@@ -42,7 +42,7 @@ class Billing {
         if (input.quantity()<1) throw new IllegalArgumentException("Invoice a positive number of delivered units.");
         store.lock.lockFactory();
         authorize(user,false);
-        var order = store.order(orderId);
+        var order = store.requireOpenOrder(orderId);
         var existing = summary(orderId);
         state(input.quantity()<=existing.pending() && order.sellingPrice()!=null,"Invoice quantity exceeds delivered, uninvoiced units.");
         state(store.jdbc.queryForObject("SELECT COUNT(*) FROM invoices WHERE reference=?",Integer.class,reference)==0,
@@ -65,6 +65,7 @@ class Billing {
         BigDecimal amount = money(input.amount());
         store.lock.lockFactory();
         authorize(user,false);
+        store.requireOpenOrder(order);
         requireAllocationRoom(order,invoiceId,amount);
         long payment = orders.financialRecord(user,order,new FinancialInput("PAYMENT",amount,input.date(),input.reference())).get("id");
         return allocate(user,order,invoiceId,new Allocation(payment,amount));
@@ -75,6 +76,7 @@ class Billing {
         BigDecimal amount = money(input.amount());
         store.lock.lockFactory();
         authorize(user,false);
+        store.requireOpenOrder(order);
         requireAllocationRoom(order,invoiceId,amount);
         var available = one(store.jdbc.queryForList("""
             SELECT p.amount-COALESCE((SELECT SUM(a.amount) FROM invoice_payment_allocations a WHERE a.payment_id=p.id),0)
@@ -96,6 +98,7 @@ class Billing {
         String reason = text(input.reason(),250,"an invoice reversal reason");
         store.lock.lockFactory();
         authorize(user,true);
+        store.requireOpenOrder(order);
         var issued = invoices(order).stream().filter(row -> "ISSUED".equals(row.status())).findFirst();
         state(issued.isPresent() && issued.get().id()==invoiceId,"Reverse the latest issued invoice first.");
         state(issued.get().allocated().signum()==0,"Reverse allocated payments before reversing the invoice.");

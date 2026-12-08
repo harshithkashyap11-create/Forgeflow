@@ -70,6 +70,7 @@ class ProductEnquiries {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.operations("Sales"));
+        store.requireOpenOrder(id);
         var details = detail(id);
         if (input.validUntil() == null || input.validUntil().isBefore(today()) || input.validUntil().isAfter(details.deliveryDate()))
             throw new IllegalArgumentException("Quote validity must run from today through the requested delivery date.");
@@ -103,6 +104,7 @@ class ProductEnquiries {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(action.equals("approve") ? actor.salesApproval() : actor.operations("Sales"));
+        store.requireOpenOrder(id);
         var quote = one(quotations(id), "Product quotation");
         state(quote.version() == version, "This quotation was superseded. Reload the current version.");
         if (List.of("approve", "accept").contains(action)) requireSupportedRoute(detail(id).operations());

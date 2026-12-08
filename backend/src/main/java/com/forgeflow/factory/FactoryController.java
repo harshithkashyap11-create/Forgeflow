@@ -34,12 +34,14 @@ class FactoryController {
     private final ExecutiveReport executive;
     private final OrderCostComparison costComparison;
     private final RoutedReplacements replacements;
+    private final OrderLifecycle lifecycle;
 
     FactoryController(FactoryStore store, OrdersService orders, InventoryPlanningService inventory,
-                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement, Fulfilment fulfilment, Billing billing, FactorySandbox sandbox, ShopFloorReports reports, ExecutiveReport executive, OrderCostComparison costComparison, RoutedReplacements replacements) {
+                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement, Fulfilment fulfilment, Billing billing, FactorySandbox sandbox, ShopFloorReports reports, ExecutiveReport executive, OrderCostComparison costComparison, RoutedReplacements replacements, OrderLifecycle lifecycle) {
         this.executive = executive;
         this.costComparison = costComparison;
         this.replacements = replacements;
+        this.lifecycle = lifecycle;
         this.reports = reports;
         this.sandbox = sandbox;
         this.billing = billing;
@@ -256,6 +258,16 @@ class FactoryController {
     @PostMapping("/orders/{id}/approve")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void orderApprove(Principal principal, @PathVariable long id) { orders.approve(principal.getName(), id); }
+
+    @GetMapping("/orders/{id}/impact")
+    OrderLifecycle.Impact orderImpact(Principal principal, @PathVariable long id) {
+        return lifecycle.preview(principal.getName(),id);
+    }
+
+    @PostMapping("/orders/{id}/lifecycle")
+    OrderLifecycle.Impact orderChange(Principal principal, @PathVariable long id, @RequestBody OrderLifecycle.Change change) {
+        return lifecycle.apply(principal.getName(),id,change);
+    }
 
     @GetMapping("/orders/{id}/fulfilment")
     Fulfilment.Summary fulfilment(Principal principal, @PathVariable long id) {

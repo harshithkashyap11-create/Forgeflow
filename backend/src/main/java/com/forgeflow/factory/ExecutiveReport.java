@@ -103,7 +103,7 @@ class ExecutiveReport {
         var atRisk=store.jdbc.queryForList("""
             SELECT p.order_id, o.customer, p.delivery_date, o.status,
                 o.quantity-COALESCE((SELECT SUM(s.quantity) FROM shipments s WHERE s.order_id=o.id AND s.status='DELIVERED'),0) AS due_units
-            FROM product_order_specs p JOIN factory_orders o ON o.id=p.order_id WHERE p.delivery_date<?
+            FROM product_order_specs p JOIN factory_orders o ON o.id=p.order_id WHERE p.delivery_date<? AND o.lifecycle_status IS NULL
                 AND o.quantity>COALESCE((SELECT SUM(s.quantity) FROM shipments s WHERE s.order_id=o.id AND s.status='DELIVERED'),0)
                 AND EXISTS (SELECT 1 FROM product_quotations q WHERE q.order_id=o.id AND q.status IN ('ACCEPTED','CONFIRMED'))
             ORDER BY p.delivery_date,p.order_id FETCH FIRST 100 ROWS ONLY

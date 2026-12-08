@@ -8,7 +8,7 @@ Starting point: `c6a69cf1aa133ca4bf2681abb42709fed441f0f5` on `main`. Delivery b
 | 2 · Authorization | Account sessions, departmental checks and existing specialist APIs. `FactoryAccess`, `AccountAdministration` and factory controllers | Exercise critical allowed and denied operations, side effects, scope and session revocation | Verified targeted matrix on H2 |
 | 3 · Faculty evidence | Script and guide use ambiguous procurement wording. `frontend/verification/faculty-workflow.js` | Show stock shortfall, inspected receipt and the updated stock result; reconcile historical claims | Verified in packaged Chromium replay |
 | 4 · Cut exceptions | Exact planned measurements required. `RoutedProduction`, `RoutedMaterial.jsx` | Record rejected output, reconcile stock and route exactly the outstanding replacement | Verified on H2, Oracle and Chromium |
-| 5 · Order changes | Quote cancellation and shipment release exist. `OrdersService`, routed commitments and billing | Atomically cancel reviewed unstarted work and explicitly close settled orders | Open; coordinate lifecycle and reservations |
+| 5 · Order changes | Quote cancellation and shipment release exist. `OrdersService`, routed commitments and billing | Atomically cancel reviewed unstarted work and explicitly close settled orders | Verified on H2, Oracle and Chromium |
 | 6 · Quality states | Quantity ledgers discriminate rework, aggregate status can say rejected. `Fulfilment`, `FulfilmentPanel.jsx` | Distinguish each actionable stage including final rejection through reinspection and partial shipment | Verified on H2, Oracle and Chromium |
 | 7 · Operational timing | Execution clocks and active exclusions exist. `ProductionService`, `FactoryTime` | Enforce early start policy, expose actual times and test overruns and repair | Verified on H2, Oracle and Chromium |
 | 8 · Selection explanation | Review captures aggregate models and placement. `OrderSelection`, `OrderSelection.jsx` | Expose inputs, postponement reasons, current version and outcome limits | Verified on H2, Oracle and Chromium |
@@ -44,3 +44,7 @@ Nine focused H2 clock and repair cases and four Oracle clock cases passed. The o
 ## Measured-cut replacement verification
 
 Eleven focused H2 cases passed. The separate-transaction replacement witness also passed on v30 Oracle after upgrading a populated v29 schema. It checked an injected rollback, two simultaneous confirmations returning one plan, an identical measurement retry, dependency protection before replacement, exact one-piece demand and ₹295.90 net material charge and ₹74.10 retained in remnants from ₹370.00 of original stock value. Post-suite Oracle reconciliation passed. The packaged Chromium replacement variant measured an 850 mm rejected side, reserved one compatible replacement and continued through inspection, delivery, billing and replay.
+
+## Cancellation and closure verification
+
+The three lifecycle cases passed on H2 and on a fresh v31 Oracle Free Lite schema. They checked unauthorized and stale requests, injected rollback, exact reservation releases, protection of shared and started commitments, and retention of paid invoices and deliveries after closure. The packaged Chromium lifecycle variant delivered and settled the complete order, closed it, and cancelled a separate unstarted enquiry.

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 
-export default function BillingPanel({ request, orderId, auth, Field, Form, amount }) {
+export default function BillingPanel({ request, orderId, auth, Field, Form, amount, readOnly }) {
   const [summary, setSummary] = useState(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState(null);
@@ -26,7 +26,7 @@ export default function BillingPanel({ request, orderId, auth, Field, Form, amou
     {summary && <>
       <p>{summary.delivered} delivered · {summary.invoiced} invoiced · {summary.pending} available to invoice</p>
       <p>Invoice revenue {amount(summary.recognizedRevenue)} · Receivables {amount(summary.receivables)}</p>
-      {auth.canRecordFinance && summary.pending > 0 && <Form label="Issue invoice" busy={pending}
+      {!readOnly && auth.canRecordFinance && summary.pending > 0 && <Form label="Issue invoice" busy={pending}
         onSave={(v) => run("", { ...v, quantity: Number(v.quantity) }, "Invoice issued.")}>
         <Field label="Invoice reference" name="reference" maxLength="100" />
         <Field label="Invoice quantity" name="quantity" type="number" min="1" max={summary.pending} />
@@ -36,7 +36,7 @@ export default function BillingPanel({ request, orderId, auth, Field, Form, amou
         return <li key={invoice.id}>
           {invoice.reference} · {invoice.issuedDate} · {invoice.quantity} units · {amount(invoice.total)}
           {" · "}{active ? `${amount(invoice.outstanding)} outstanding` : "reversed"}
-          {active && auth.canRecordFinance && invoice.outstanding > 0 && <>
+          {active && !readOnly && auth.canRecordFinance && invoice.outstanding > 0 && <>
             <Form label="Record invoice payment" busy={pending}
               onSave={(v) => run(`/${invoice.id}/payments`, v, "Invoice payment recorded.")}>
               <Field label="Payment reference" name="reference" maxLength="100" />
@@ -50,7 +50,7 @@ export default function BillingPanel({ request, orderId, auth, Field, Form, amou
               <Field label="Allocation amount" name="amount" type="number" min="0.01" max={invoice.outstanding} step="0.01" />
             </Form>}
           </>}
-          {active && auth.canReverseFinance && invoice.allocated === 0 &&
+          {active && !readOnly && auth.canReverseFinance && invoice.allocated === 0 &&
             <Form label="Reverse invoice" busy={pending}
               onSave={(v) => run(`/${invoice.id}/reverse`, v, "Invoice reversed.")}>
               <Field label="Invoice reversal reason" name="reason" maxLength="250" />

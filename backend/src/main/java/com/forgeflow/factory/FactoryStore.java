@@ -104,7 +104,7 @@ class FactoryStore {
 
     List<Order> orders() {
         return jdbc.query("""
-            SELECT id, customer, material, length_mm, quantity, status, selling_price, quoted_cost, dispatch_ref
+            SELECT id, customer, material, length_mm, quantity, COALESCE(lifecycle_status,status), selling_price, quoted_cost, dispatch_ref
             FROM factory_orders ORDER BY id DESC
             """, (r, n) -> new Order(r.getLong(1), r.getString(2), r.getString(3), r.getInt(4), r.getInt(5),
                 r.getString(6), r.getBigDecimal(7), r.getBigDecimal(8), r.getString(9)));
@@ -112,10 +112,16 @@ class FactoryStore {
 
     Order order(long id) {
         return one(jdbc.query("""
-            SELECT customer, material, length_mm, quantity, status, selling_price, quoted_cost, dispatch_ref
+            SELECT customer, material, length_mm, quantity, COALESCE(lifecycle_status,status), selling_price, quoted_cost, dispatch_ref
             FROM factory_orders WHERE id=?
             """, (r, n) -> new Order(id, r.getString(1), r.getString(2), r.getInt(3), r.getInt(4),
                 r.getString(5), r.getBigDecimal(6), r.getBigDecimal(7), r.getString(8)), id), "Order");
+    }
+
+    Order requireOpenOrder(long id) {
+        var order = order(id);
+        state(!List.of("CANCELLED","CLOSED").contains(order.status()), "This order is cancelled or closed.");
+        return order;
     }
 
     List<Stock> stock() {

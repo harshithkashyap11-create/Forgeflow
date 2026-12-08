@@ -52,9 +52,9 @@ class RoutedReplacements {
     }
 
     private Review evaluate(long batch, long version) {
-        String status = one(store.jdbc.queryForList("SELECT material_status FROM routed_batches WHERE id=?", String.class,batch), "Routed batch");
+        String status = one(store.jdbc.queryForList("SELECT CASE WHEN released_epoch IS NOT NULL THEN 'RELEASED' ELSE material_status END FROM routed_batches WHERE id=?", String.class,batch), "Routed batch");
         var needs = outstanding(batch);
-        if (!status.equals("RESERVED")) return new Review(batch,version,"CLOSED",needs,List.of(),"This batch's material is already reconciled.");
+        if (!status.equals("RESERVED")) return new Review(batch,version,"CLOSED",needs,List.of(),status.equals("RELEASED") ? "This batch's reservations were released." : "This batch's material is already reconciled.");
         if (store.jdbc.queryForObject("""
             SELECT COUNT(*) FROM routed_batch_bars b WHERE b.batch_id=? AND NOT EXISTS (
                 SELECT 1 FROM routed_bar_measurements m WHERE m.batch_id=b.batch_id AND m.stock_id=b.stock_id)

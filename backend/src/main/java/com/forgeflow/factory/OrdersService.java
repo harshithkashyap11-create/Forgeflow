@@ -147,7 +147,7 @@ class OrdersService {
                 BigDecimal machine = allocatedCost(r.getBigDecimal(8), finished, r.getBigDecimal(6));
                 BigDecimal conversion = labour == null ? null : labour.add(machine);
                 BigDecimal direct = conversion == null || material == null ? null : material.add(conversion).add(expenses);
-                BigDecimal contribution = direct == null || !"DISPATCHED".equals(order.status()) ? null
+                BigDecimal contribution = direct == null || !List.of("DISPATCHED","CLOSED").contains(order.status()) ? null
                     : order.sellingPrice().subtract(direct);
                 return new Cost(currency, order.sellingPrice(), order.quotedCost(), material, conversion, direct, labour, machine,
                     contribution, active, finished, inputShare, material == null ? null : finished + kerf,
@@ -185,14 +185,14 @@ class OrdersService {
             BigDecimal conversion = labour==null ? null : labour.add(machine);
             BigDecimal direct = conversion==null || material==null || missingExpense || !productionComplete(order)
                 ? null : material.add(conversion).add(expenses);
-            BigDecimal contribution = direct==null || !"DISPATCHED".equals(order.status()) ? null : order.sellingPrice().subtract(direct);
+            BigDecimal contribution = direct==null || !List.of("DISPATCHED","CLOSED").contains(order.status()) ? null : order.sellingPrice().subtract(direct);
             return new Cost(currency,order.sellingPrice(),order.quotedCost(),material,conversion,direct,labour,machine,
                 contribution,active,finished,null,null,null,payments,expenses);
         },order.id());
     }
 
     static boolean productionComplete(Order order) {
-        return List.of("PRODUCED", "PASSED", "REJECTED", "DISPATCHED").contains(order.status());
+        return List.of("PRODUCED", "PASSED", "REJECTED", "DISPATCHED", "CLOSED").contains(order.status());
     }
 
     private BigDecimal allocatedCost(BigDecimal rateSeconds, long finishedLength, BigDecimal batchLength) {
@@ -214,7 +214,7 @@ class OrdersService {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.financeRecord());
-        var existingOrder = store.order(order);
+        var existingOrder = store.requireOpenOrder(order);
         state(existingOrder.sellingPrice() != null, "Record a quotation first.");
         state(store.jdbc.queryForObject("SELECT COUNT(*) FROM order_financial_records WHERE reference=?", Integer.class, reference) == 0,
             "That reference has already been recorded for a financial transaction.");
@@ -237,6 +237,7 @@ class OrdersService {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.financeReverse());
+        store.requireOpenOrder(order);
         var entries = store.jdbc.queryForList("SELECT kind,amount FROM order_financial_records WHERE id=? AND order_id=? AND reversed_id IS NULL", record, order);
         state(!entries.isEmpty(), "Original financial record was not found.");
         state(store.jdbc.queryForObject("SELECT COUNT(*) FROM order_financial_records WHERE reversed_id=?", Integer.class, record) == 0,

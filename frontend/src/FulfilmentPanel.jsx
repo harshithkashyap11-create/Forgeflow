@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 
-export default function FulfilmentPanel({ request, orderId, auth, Field, Form, refreshOrders }) {
+export default function FulfilmentPanel({ request, orderId, auth, Field, Form, refreshOrders, readOnly }) {
   const [data, setData] = useState(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState(null);
-  const canDispatch = auth.factoryManager || auth.department === "Dispatch";
+  const canDispatch = !readOnly && (auth.factoryManager || auth.department === "Dispatch");
 
   async function run(work, notice) {
     setPending(true);
@@ -35,7 +35,7 @@ export default function FulfilmentPanel({ request, orderId, auth, Field, Form, r
       <p><strong>{data.qualityState.toLowerCase().replaceAll("_", " ")}</strong></p>
       <p>{data.uninspected} awaiting initial inspection · {data.accepted} accepted · {data.rejected} rejected · {data.needsRework} pending rework · {data.readyToReinspect} ready for re-inspection</p>
       <p>{data.availableToShip} available to reserve · {data.shipped} shipped · {data.delivered} delivered · {data.ordered - data.delivered} still due</p>
-      {auth.canInspect && data.criteria.length > 0 && (data.uninspected > 0 || data.readyToReinspect > 0) &&
+      {!readOnly && auth.canInspect && data.criteria.length > 0 && (data.uninspected > 0 || data.readyToReinspect > 0) &&
         <Form label="Record inspection quantities" busy={pending} onSave={(v) => submit("/quality", {
           ...v, criteriaId: Number(v.criteriaId), accepted: Number(v.accepted), rejected: Number(v.rejected), rework: Number(v.rework),
         }, "Inspection recorded.")}>
@@ -50,7 +50,7 @@ export default function FulfilmentPanel({ request, orderId, auth, Field, Form, r
           <Field label="Defect reason" name="defect" maxLength="100" optional />
           <Field label="Inspection notes" name="notes" maxLength="250" />
         </Form>}
-      {(auth.canInspect || auth.canPlan) && data.needsRework > 0 && <Form label="Record rework completion" busy={pending}
+      {!readOnly && (auth.canInspect || auth.canPlan) && data.needsRework > 0 && <Form label="Record rework completion" busy={pending}
         onSave={(v) => submit("/rework", { ...v, quantity: Number(v.quantity) }, "Rework completed. Units are ready for re-inspection.")}>
         <Field label="Reworked units" name="quantity" type="number" min="1" max={data.needsRework} />
         <Field label="Rework notes" name="reason" maxLength="250" />

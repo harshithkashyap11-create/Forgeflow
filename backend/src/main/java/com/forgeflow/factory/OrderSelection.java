@@ -168,10 +168,14 @@ class OrderSelection {
 
     DecisionInputs capture(Request input, ProductEnquiries.Hypothetical hypothetical) {
         Instant capturedAt = store.nowInstant();
-        var priority = input.priority().stream().map(orders::detail).toList();
+        var priority = input.priority().stream().map(id -> {
+            store.requireOpenOrder(id);
+            return orders.detail(id);
+        }).toList();
         var newOrder = hypothetical == null ? null : orders.hypothetical(hypothetical);
         var committed = store.jdbc.queryForList("""
-            SELECT q.order_id FROM product_quotations q WHERE q.status='CONFIRMED'
+            SELECT q.order_id FROM product_quotations q JOIN factory_orders o ON o.id=q.order_id
+            WHERE q.status='CONFIRMED' AND o.lifecycle_status IS NULL
             AND NOT EXISTS (SELECT 1 FROM routed_batch_orders r WHERE r.order_id=q.order_id) ORDER BY q.order_id
             """, Long.class).stream().map(orders::detail).toList();
         var stock = Stream.concat(Stream.concat(priority.stream(), committed.stream()),
@@ -314,6 +318,7 @@ class OrderSelection {
                 "The assessed planning window has expired.");
             for (var candidate : review.assessment().candidates()) {
                 if (!candidate.recommendation().equals("ACCEPT")) continue;
+                store.requireOpenOrder(candidate.orderId());
                 state(store.jdbc.update("""
                     UPDATE product_quotations SET status='CONFIRMED' WHERE order_id=? AND quote_version=?
                     AND status='ACCEPTED' AND valid_until>=?

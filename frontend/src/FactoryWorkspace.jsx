@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from "react";
 import ProductCatalogue from "./ProductCatalogue.jsx";
 import OrderSelection from "./OrderSelection.jsx";
 import Procurement from "./Procurement.jsx";
+import OrderLifecycle from "./OrderLifecycle.jsx";
 import FulfilmentPanel from "./FulfilmentPanel.jsx";
 import RoutedMaterial from "./RoutedMaterial.jsx";
 import BillingPanel from "./BillingPanel.jsx";
@@ -374,15 +375,17 @@ export default function FactoryWorkspace({ auth, request }) {
         </Form>
       </Panel>}
       {!data.orders.length && <p>No orders recorded.</p>}
-      {data.orders.map((order) => <Panel title={rowTitle(order)} key={order.id}>
+      {data.orders.map((order) => {
+        const terminal = ["CANCELLED", "CLOSED"].includes(order.status);
+        return <Panel title={rowTitle(order)} key={order.id}>
         <p>{order.productEnquiry ? `${order.quantity} products` : `${order.material} · ${order.quantity} × ${order.lengthMm} mm`}
-          {" · "}<strong>{status(order.status === "DISPATCHED" ? order.status : order.qualityState ?? order.status)}</strong>
+          {" · "}<strong>{status(terminal || order.status === "DISPATCHED" ? order.status : order.qualityState ?? order.status)}</strong>
           {order.dispatchRef && ` · Dispatch ${order.dispatchRef}`}</p>
         {order.sellingPrice != null && <p>Quote {amount(order.sellingPrice)} · Estimated cost {amount(order.quotedCost)}</p>}
         {order.productEnquiry && <>
           <Action busy={pending} onClick={() => run(() => productDetails(order.id))}>Show product and quotations</Action>
           {productEnquiries[order.id] && <ProductQuoteDetails details={productEnquiries[order.id]} amount={amount}
-            sales={sales} canApprove={auth.canApproveQuote} pending={pending}
+            sales={sales && !terminal} canApprove={auth.canApproveQuote && !terminal} pending={pending}
             changeQuote={(suffix, payload, message) => changeProductQuote(order.id, suffix, payload, message)} />}
         </>}
         {!order.productEnquiry && sales && ["ENQUIRY", "QUOTED"].includes(order.status) && <Form label="Save quotation" busy={pending}
@@ -392,12 +395,12 @@ export default function FactoryWorkspace({ auth, request }) {
         </Form>}
         {!order.productEnquiry && auth.canApproveQuote && order.status === "QUOTED" && <Action busy={pending}
           onClick={() => post(id(order) + "/approve", {}, "Order approved.")}>Approve quotation</Action>}
-        {["PRODUCED", "PASSED", "REJECTED", "DISPATCHED"].includes(order.status) &&
+        {["PRODUCED", "PASSED", "REJECTED", "DISPATCHED", "CLOSED"].includes(order.status) &&
           (auth.canInspect || shipping || sales || auth.canViewFinance) &&
-          <FulfilmentPanel request={request} orderId={order.id} auth={auth} Field={Field} Form={Form} refreshOrders={load} />}
-        {auth.canViewFinance && ["PRODUCED", "PASSED", "REJECTED", "DISPATCHED"].includes(order.status) &&
-          <BillingPanel request={request} orderId={order.id} auth={auth} Field={Field} Form={Form} amount={amount} />}
-        {auth.canRecordFinance && order.sellingPrice != null && <Form label="Record payment or expense" busy={pending}
+          <FulfilmentPanel request={request} orderId={order.id} auth={auth} readOnly={terminal} Field={Field} Form={Form} refreshOrders={load} />}
+        {auth.canViewFinance && ["PRODUCED", "PASSED", "REJECTED", "DISPATCHED", "CLOSED"].includes(order.status) &&
+          <BillingPanel request={request} orderId={order.id} auth={auth} readOnly={terminal} Field={Field} Form={Form} amount={amount} />}
+        {auth.canRecordFinance && !terminal && order.sellingPrice != null && <Form label="Record payment or expense" busy={pending}
           onSave={(v) => post(id(order) + "/financial-records", { ...v, amount: asMoney(v.amount) }, "Financial record saved.")}>
           <Field label="Record type" name="kind" options={[["PAYMENT", "Customer payment"], ["EXPENSE", "Order expense"]]} />
           <Field label={`Amount (${currency})`} name="amount" type="number" min="0.01" step="0.01" />
@@ -411,7 +414,7 @@ export default function FactoryWorkspace({ auth, request }) {
         {financialHistory[order.id] && <ul className="factory-list">{financialHistory[order.id].map((entry) => <li key={entry.ID}>
           #{entry.ID} · {entry.KIND} · {amount(entry.AMOUNT)} · {String(entry.RECORD_DATE).slice(0, 10)}
           {entry.REFERENCE ? ` · ${entry.REFERENCE}` : ` · Reverses #${entry.REVERSED_ID} · ${entry.REASON}`} · {entry.ACTOR}
-          {auth.canReverseFinance && entry.AMOUNT > 0 && !financialHistory[order.id].some((r) => r.REVERSED_ID === entry.ID) &&
+          {auth.canReverseFinance && !terminal && entry.AMOUNT > 0 && !financialHistory[order.id].some((r) => r.REVERSED_ID === entry.ID) &&
             <Form label="Reverse record" busy={pending} onSave={async (v) => {
               const result = await post(id(order) + `/financial-records/${entry.ID}/reverse`, v, "Reversal recorded.");
               if (result) setFinancialHistory((previous) => ({ ...previous, [order.id]: null }));
@@ -422,7 +425,9 @@ export default function FactoryWorkspace({ auth, request }) {
           setCosts((previous) => ({ ...previous, [order.id]: cost }));
         })}>Show cost summary</Action>}
         {costs[order.id] && <CostSummary cost={costs[order.id]} />}
-      </Panel>)}
+        {auth.factoryManager && <OrderLifecycle request={request} orderId={order.id} Field={Field} Form={Form} amount={amount} refresh={load} />}
+      </Panel>;
+      })}
     </>}
 
     {data && tab === "Products" && <ProductCatalogue request={request} canPublish={auth.factoryManager} products={products} refreshProducts={refreshProducts} />}

@@ -84,7 +84,7 @@ class Fulfilment {
         store.lock.lockFactory();
         var actor = store.access.actor(user);
         actor.require(actor.quality());
-        var order = store.order(id);
+        var order = store.requireOpenOrder(id);
         requireProduced(order);
         state(order.dispatchRef()==null,"This order was already fulfilled by the original dispatch workflow.");
         var quality = totals(order);
@@ -110,7 +110,7 @@ class Fulfilment {
         store.lock.lockFactory();
         var actor = store.access.actor(user);
         actor.require(actor.cutting() || actor.quality());
-        var order = store.order(id);
+        var order = store.requireOpenOrder(id);
         requireProduced(order);
         var quality = totals(order);
         state(input.quantity() <= quality.rework()-quality.reworked(),"Rework completion exceeds pending rework.");
@@ -129,7 +129,7 @@ class Fulfilment {
         store.lock.lockFactory();
         var actor = store.access.actor(user);
         actor.require(actor.operations("Dispatch"));
-        var order = store.order(id);
+        var order = store.requireOpenOrder(id);
         requireProduced(order);
         Summary balances = summary(id);
         state(input.quantity()<=balances.availableToShip(),"Requested quantity exceeds accepted unreserved stock.");
@@ -148,6 +148,7 @@ class Fulfilment {
         store.lock.lockFactory();
         var actor = store.access.actor(user);
         actor.require(actor.operations("Dispatch"));
+        store.requireOpenOrder(orderId);
         var shipment = one(shipments(orderId).stream().filter(row -> row.id()==shipmentId).toList(),"Shipment");
         switch (action) {
             case "cancel" -> {
@@ -234,7 +235,7 @@ class Fulfilment {
     }
 
     private boolean isProduced(Order order) {
-        return List.of("PRODUCED","PASSED","REJECTED","DISPATCHED").contains(order.status());
+        return OrdersService.productionComplete(order);
     }
 
     private void requireProduced(Order order) {
