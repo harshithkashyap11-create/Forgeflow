@@ -12,6 +12,14 @@ public final class StockCutting {
     private static final int MAX_EXACT_STOCK = 80;
     private static final int MAX_EXACT_NODES = 300_000;
 
+    private static final int MAX_DEMAND_TYPES = 200;
+    private static final int MAX_PIECES = 2000;
+
+    public record Limits(int demandTypes, int pieces, int exactPieces, int exactStock, int exactNodes) {}
+    public static Limits limits() {
+        return new Limits(MAX_DEMAND_TYPES, MAX_PIECES, MAX_EXACT_PIECES, MAX_EXACT_STOCK, MAX_EXACT_NODES);
+    }
+
     public enum SearchStatus { GREEDY_FEASIBLE, EXACT_FALLBACK_FEASIBLE, PROVEN_INFEASIBLE, NO_HEURISTIC_FIT, SEARCH_LIMIT }
     public static final class SearchFailure extends IllegalArgumentException {
         private final SearchStatus status;
@@ -30,14 +38,14 @@ public final class StockCutting {
     private record Piece(long order, int length) {}
 
     public Plan plan(List<Unit> stock, List<Demand> demand, int kerf, Strategy strategy) {
-        if (demand.isEmpty() || demand.size() > 200 || kerf < 0 || kerf >= 1_000_000 || strategy == null) {
+        if (demand.isEmpty() || demand.size() > MAX_DEMAND_TYPES || kerf < 0 || kerf >= 1_000_000 || strategy == null) {
             throw new IllegalArgumentException("Choose 1–200 orders, a cutting strategy and a valid kerf.");
         }
         Map<Long, Demand> expected = new LinkedHashMap<>();
         var pieces = new ArrayList<Piece>();
         for (Demand row : demand) {
             if (row.length < 1 || row.length > 1_000_000 || row.quantity < 1
-                    || row.quantity > 2_000 - pieces.size() || expected.putIfAbsent(row.order, row) != null) {
+                    || row.quantity > MAX_PIECES - pieces.size() || expected.putIfAbsent(row.order, row) != null) {
                 throw new IllegalArgumentException("Select distinct orders with at most 2,000 valid pieces in total.");
             }
             for (int i = 0; i < row.quantity; i++) pieces.add(new Piece(row.order, row.length));

@@ -217,5 +217,8 @@ async (page) => {
   await text(/Best verified candidate/);
   await page.getByText(/^Candidate 1 · .* · Feasible$/).click();
   await text(/packed stock cost.*estimated direct cost.*estimated contribution/);
+  await page.getByRole("button",{name:/Second order scenario · Planning version/}).click();
+  await go("Replay captured inputs");
+  await text("Recomputed results match the saved decision.");
   return { sharedCuttingBar:true, earlyAssemblyBlocked:true, factory:"Apex Aluminium Works", shipment:"SHIP-BROWSER", invoice:"INV-BROWSER", allocated:750, outstanding:1750, scenario:"Second order scenario" };
 }

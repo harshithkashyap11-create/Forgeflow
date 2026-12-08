@@ -165,6 +165,11 @@ class FactoryController {
     @GetMapping("/sandbox/{id}")
     FactorySandbox.Scenario scenario(Principal principal,@PathVariable long id) { return sandbox.view(principal.getName(),id); }
 
+    @GetMapping("/sandbox/{id}/replay")
+    FactorySandbox.Replay replayScenario(Principal principal, @PathVariable long id) {
+        return sandbox.replay(principal.getName(), id);
+    }
+
     @PostMapping("/sandbox")
     @ResponseStatus(HttpStatus.CREATED)
     FactorySandbox.Scenario simulate(Principal principal,@RequestBody FactorySandbox.Input input) {

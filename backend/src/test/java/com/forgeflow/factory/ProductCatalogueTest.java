@@ -289,6 +289,78 @@ class ProductCatalogueTest {
             .isEqualTo(before);
     }
 
+    @Test void replaysSavedInputsAfterLiveStockRatesAndCommitmentsChange() throws Exception {
+        var part = Map.of("code", "REPLAY-PART", "material", "REPLAY-MAT", "grade", "6063", "profile", "30 MM TUBE",
+            "lengthMm", 1200, "quantity", 2, "materialCostPerMeter", "100.00");
+        var route = Map.of("code", "CUT", "skill", "CUTTING", "minutesPerUnit", 8, "dependsOn", List.of());
+        long revision = id(send("manager", "/products", Map.of("code", "REPLAY-FRAME", "name", "Replay frame",
+            "components", List.of(part), "operations", List.of(route))).andExpect(status().isCreated()));
+        var receipt = Map.of("material","REPLAY-MAT","origin","REPLAY-LOT","lengthMm",6000,"units",1,
+            "unitCost","600.00","receiptReference","REPLAY-RECEIPT","grade","6063","profile","30 MM TUBE");
+        send("inventory", "/stock", receipt).andExpect(status().isCreated());
+        var input = Map.of("name","Replay witness","allowRemnants",true,"materialPriceMultiplier","1.20",
+            "baseline",Map.of("priority",List.of(),"capacityMinutes",120,"kerfMm",3,
+                "start","2036-01-13T09:00:00","end","2036-01-13T18:00:00"),
+            "newOrder",Map.of("productRevision",revision,"quantity",2,"deliveryDate","2036-01-19",
+                "price","5000.00","otherDirectCost","25.00"));
+        var original = send("executive", "/sandbox", input).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.report.status").value("BEST_VERIFIED_FEASIBLE_CANDIDATE")).andReturn();
+        var saved = json.readTree(original.getResponse().getContentAsString());
+        long id = saved.path("id").asLong();
+        long originalVersion = saved.path("planningVersion").asLong();
+        mvc.perform(post("/api/v1/assignments").with(httpBasic("manager","forgeflow-demo")).with(csrf())
+            .contentType("application/json").content(json.writeValueAsBytes(Map.of("workOrder","CUT-1048",
+                "employeeId",1,"machineId",1,"scheduledStart","2036-01-13T09:00:00","scheduledEnd","2036-01-13T10:00:00"))))
+            .andExpect(status().isCreated());
+        send("manager", "/disruptions", Map.of("kind","MACHINE","resourceId",1,"resolved",false,"reason","Replay changed live state"))
+            .andExpect(status().isNoContent());
+        send("manager", "/disruptions", Map.of("kind","MACHINE","resourceId",2,"resolved",false,"reason","Replay changed live state"))
+            .andExpect(status().isNoContent());
+        try {
+            jdbc.update("UPDATE stock_units SET cost=900 WHERE origin_ref='REPLAY-LOT'");
+            // Insert a rate revision without replacing the historical revision used by the saved inputs.
+            long rate = jdbc.queryForObject("SELECT COALESCE(MAX(revision),0)+1 FROM factory_profile_revisions", Long.class);
+            jdbc.update("""
+                INSERT INTO factory_profile_revisions (revision,name,address,currency,operating_status,labour_rate,machine_rate,effective_epoch,actor)
+                VALUES (?,'Replay rate','Fixture address','INR','ACTIVE',900,550,1,'fixture')
+                """, rate);
+            try {
+                var tables = List.of("factory_orders","stock_units","assignments","purchase_orders","shipments",
+                    "invoices","stock_movements","order_financial_records","factory_scenarios","factory_scenario_inputs");
+                var before = tables.stream().map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table,Long.class)).toList();
+                long liveVersion = jdbc.queryForObject("SELECT planning_version FROM factory_planning_state WHERE factory_id=1",Long.class);
+                org.assertj.core.api.Assertions.assertThat(liveVersion).isGreaterThan(originalVersion);
+                String endpoint = "/api/v1/factory/sandbox/" + id;
+                var replay = mvc.perform(get(endpoint + "/replay").with(httpBasic("executive","forgeflow-demo")))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("MATCH")).andReturn();
+                org.assertj.core.api.Assertions.assertThat(json.readTree(replay.getResponse().getContentAsString()).path("recomputed"))
+                    .isEqualTo(saved.path("report"));
+                mvc.perform(get(endpoint + "/replay").with(httpBasic("sales","forgeflow-demo")))
+                    .andExpect(status().isForbidden());
+                org.assertj.core.api.Assertions.assertThat(tables.stream().map(table ->
+                    jdbc.queryForObject("SELECT COUNT(*) FROM " + table,Long.class)).toList()).isEqualTo(before);
+                org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+                    "SELECT planning_version FROM factory_planning_state WHERE factory_id=1",Long.class)).isEqualTo(liveVersion);
+                long legacy = jdbc.queryForObject("SELECT MAX(id)+1 FROM factory_scenarios", Long.class);
+                jdbc.update("""
+                    INSERT INTO factory_scenarios (id,name,planning_version,created_by,created_epoch,result_json)
+                    SELECT ?,name,planning_version,created_by,created_epoch,result_json FROM factory_scenarios WHERE id=?
+                    """, legacy, id);
+                mvc.perform(get("/api/v1/factory/sandbox/" + legacy).with(httpBasic("executive","forgeflow-demo")))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.snapshot").isEmpty());
+                mvc.perform(get("/api/v1/factory/sandbox/" + legacy + "/replay").with(httpBasic("executive","forgeflow-demo")))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UNAVAILABLE"));
+            } finally {
+                jdbc.update("DELETE FROM factory_profile_revisions WHERE revision=?", rate);
+            }
+        } finally {
+            send("manager", "/disruptions", Map.of("kind","MACHINE","resourceId",1,"resolved",true,"reason","Reset replay fixture"))
+                .andExpect(status().isNoContent());
+            send("manager", "/disruptions", Map.of("kind","MACHINE","resourceId",2,"resolved",true,"reason","Reset replay fixture"))
+                .andExpect(status().isNoContent());
+        }
+    }
+
     private org.springframework.test.web.servlet.ResultActions send(String who, String path, Object data) throws Exception {
         return mvc.perform(post("/api/v1/factory" + path).with(httpBasic(who, "forgeflow-demo")).with(csrf())
             .contentType("application/json").content(json.writeValueAsBytes(data)));

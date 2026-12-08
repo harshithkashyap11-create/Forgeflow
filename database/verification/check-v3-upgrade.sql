@@ -11,8 +11,8 @@ BEGIN
  IF n<>1 THEN RAISE_APPLICATION_ERROR(-20112,'Legacy commitment changed'); END IF;
  SELECT COUNT(*) INTO n FROM assignment_audit WHERE work_order='CUT-1042' AND actor='legacy-check' AND action='CREATED';
  IF n<>1 THEN RAISE_APPLICATION_ERROR(-20113,'Legacy audit changed'); END IF;
- SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 27;
- IF n<>27 THEN RAISE_APPLICATION_ERROR(-20114,'Unexpected schema history'); END IF;
+ SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 28;
+ IF n<>28 THEN RAISE_APPLICATION_ERROR(-20114,'Unexpected schema history'); END IF;
 END;
 /
 EXIT SUCCESS

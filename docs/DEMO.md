@@ -12,7 +12,7 @@ Use a fresh packaged fictional demo from the [README](../README.md). The default
 6. Sign in as Worker for the first cutting operation. Start it and measure both orders' outputs on the shared bar. Six 900 mm cuts plus 18 mm loss and a 582 mm reusable tail reconcile the 6,000 mm source. Complete the first job and attempt its assembly to see the dependency conflict. The supervisor executes the other assigned cutting job. Ravi can then finish the first order's ASSEMBLE operation with cumulative progress of two.
 7. Configure an inspection criterion as manager. As Supervisor, accept one frame and send the other to rework. Record rework and re-inspect the second unit. As Dispatch, reserve and release one accepted unit under `SHIP-BROWSER` and record its actual delivery.
 8. Back as manager, issue `INV-BROWSER` for the delivered unit and apply a ₹750 payment. Verify ₹1,750 outstanding and ₹361.20 actual material charged to Order #1. Review separately recorded labour and machine costs.
-9. As Executive, load a period covering the invoice date. Check revenue and the invoiced order contribution, then save a hypothetical order in **Sandbox** using the spare bar. Inspect the verified shortlist and reopen the saved result. The second live order can remain in production.
+9. As Executive, load a period covering the invoice date. Check revenue and the invoiced order contribution, then save a hypothetical order in **Sandbox** using the spare bar. Inspect the verified shortlist, reopen the saved result and replay its captured inputs. Verify that the recomputed decision matches. The second live order can remain in production.
 
 ## Browser replay
 

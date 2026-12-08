@@ -4,20 +4,25 @@ import com.forgeflow.algorithms.GreedyScheduler;
 import com.forgeflow.algorithms.OrderKnapsack;
 import com.forgeflow.algorithms.SchedulingStrategy;
 import com.forgeflow.algorithms.StockCutting;
+import com.forgeflow.factorytime.AvailabilityRules;
 import com.forgeflow.factorytime.FactoryCalendar;
 import com.forgeflow.factorytime.FactoryTime;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
@@ -54,7 +59,31 @@ class OrderSelection {
     private record Evaluation(Alternative alternative, List<SchedulingStrategy.Placement> schedule,
                               List<RoutedProduction.PackedBar> packing) {}
     private static final int MAX_EVALUATIONS = 8;
-    private record Material(String code, String grade, String profile) {}
+    record Material(String code, String grade, String profile) {
+        static Material of(ProductEnquiries.Requirement part) {
+            return new Material(part.material(), part.grade(), part.profile());
+        }
+    }
+    record MaterialStock(Material material, List<FactoryStore.PricedStock> units) {}
+    record DecisionInputs(Instant capturedAt, String zone, String currency, List<ProductEnquiries.Detail> priority,
+                          ProductEnquiries.Detail hypothetical, List<ProductEnquiries.Detail> committed,
+                          List<MaterialStock> stock, int minimumRemnantMm,
+                          List<SchedulingStrategy.Employee> employees, List<SchedulingStrategy.Machine> machines,
+                          List<SchedulingStrategy.Booking> bookings, Set<LocalDate> holidays) {
+        boolean complete() {
+            return capturedAt != null && zone != null && currency != null && priority != null && committed != null && stock != null
+                && minimumRemnantMm >= 1 && employees != null && machines != null && bookings != null && holidays != null;
+        }
+    }
+    record DecisionLimits(int orderSets, int routedOperations, int operationSeconds, StockCutting.Limits cutting,
+                          GreedyScheduler.Limits scheduling) {}
+    private static final int MAX_ROUTED_OPERATIONS = 200;
+    private static final int MAX_OPERATION_SECONDS = 86400;
+
+    static DecisionLimits limits() {
+        return new DecisionLimits(MAX_EVALUATIONS, MAX_ROUTED_OPERATIONS, MAX_OPERATION_SECONDS,
+            StockCutting.limits(), GreedyScheduler.limits());
+    }
     private static final String POLICY = "0/1 KNAPSACK MINUTES";
     private final FactoryStore store;
     private final ProductEnquiries orders;
@@ -98,7 +127,7 @@ class OrderSelection {
             throw new IllegalArgumentException("Choose product orders to assess.");
         validate(input);
         long planningVersion = store.lock.version();
-        var assessment = assess(input, Overrides.baseline(), false);
+        var assessment = assess(input, Overrides.baseline(), false, capture(input, null));
         String payload = json.writeValueAsString(assessment);
         return tx.execute(status -> {
             store.lock.lockFactory();
@@ -137,12 +166,39 @@ class OrderSelection {
 
     }
 
-    Assessment assess(Request input, Overrides overrides, boolean sequentialModel) {
-        var priority = new ArrayList<>(input.priority().stream().map(orders::detail).toList());
-        if (overrides.newOrder() != null) priority.add(orders.hypothetical(overrides.newOrder()));
+    DecisionInputs capture(Request input, ProductEnquiries.Hypothetical hypothetical) {
+        Instant capturedAt = store.nowInstant();
+        var priority = input.priority().stream().map(orders::detail).toList();
+        var newOrder = hypothetical == null ? null : orders.hypothetical(hypothetical);
+        var committed = store.jdbc.queryForList("""
+            SELECT q.order_id FROM product_quotations q WHERE q.status='CONFIRMED'
+            AND NOT EXISTS (SELECT 1 FROM routed_batch_orders r WHERE r.order_id=q.order_id) ORDER BY q.order_id
+            """, Long.class).stream().map(orders::detail).toList();
+        var stock = Stream.concat(Stream.concat(priority.stream(), committed.stream()),
+                Stream.ofNullable(newOrder)).flatMap(order -> order.components().stream())
+            .map(Material::of).distinct()
+            .map(key -> new MaterialStock(key, store.pricedStock(key.code(), key.grade(), key.profile()))).toList();
+        var bookings = store.jdbc.query("""
+            SELECT employee_id,machine_id,start_epoch,end_epoch,status FROM assignments
+            WHERE status IN ('IN_PROGRESS','PAUSED') OR (status='ASSIGNED' AND start_epoch<? AND end_epoch>?)
+            ORDER BY id
+            """, (r, n) -> {
+            boolean protectedWork = !r.getString(5).equals("ASSIGNED");
+            return new SchedulingStrategy.Booking(r.getLong(1), r.getLong(2),
+                protectedWork ? input.start() : time.local(Instant.ofEpochSecond(r.getLong(3))),
+                protectedWork ? input.end() : time.local(Instant.ofEpochSecond(r.getLong(4))));
+        }, time.instant(input.end()).getEpochSecond(), time.instant(input.start()).getEpochSecond());
+        return new DecisionInputs(capturedAt, time.zone(), store.profile.operatingContext().currency(), priority, newOrder, committed, stock, store.profile.remnantMinimum(),
+            store.planningEmployees(calendar, input.start(), input.end(), false), store.planningMachines(),
+            bookings, calendar.holidays());
+    }
+
+    Assessment assess(Request input, Overrides overrides, boolean sequentialModel, DecisionInputs captured) {
+        var priority = new ArrayList<>(captured.priority());
+        if (overrides.newOrder() != null) priority.add(captured.hypothetical());
         var candidates = new ArrayList<Candidate>();
         var dpInput = new ArrayList<OrderKnapsack.Candidate>();
-        var currentDate = time.local(store.nowInstant()).toLocalDate();
+        var currentDate = LocalDate.ofInstant(captured.capturedAt(), ZoneId.of(captured.zone()));
         for (var order : priority) {
             int minutes = Math.toIntExact(order.operations().stream().mapToLong(step -> step.minutesPerUnit() * (long) order.quantity()).sum());
             var quote = order.quotations().stream().findFirst().orElse(null);
@@ -164,25 +220,17 @@ class OrderSelection {
         var algorithm = new OrderKnapsack();
         var baseline = algorithm.sequential(dpInput, input.capacityMinutes());
         var result = sequentialModel ? baseline : algorithm.select(dpInput, input.capacityMinutes());
-        var requirements = new ArrayList<ProductEnquiries.Detail>();
-        if (!result.orderIds().isEmpty()) {
-            var committed = store.jdbc.queryForList("""
-                SELECT q.order_id FROM product_quotations q WHERE q.status='CONFIRMED'
-                AND NOT EXISTS (SELECT 1 FROM routed_batch_orders r WHERE r.order_id=q.order_id) ORDER BY q.order_id
-                """, Long.class);
-            committed.forEach(id -> requirements.add(orders.detail(id)));
-        }
         var evaluations = new LinkedHashMap<List<Long>, Evaluation>();
         var primary = evaluate(sequentialModel ? "Sequential priority" : "Aggregate knapsack",
-            result.orderIds(), priority, requirements, input, overrides);
+            result.orderIds(), priority, input, overrides, captured);
         evaluations.put(result.orderIds(), primary);
         if (!sequentialModel && primary.alternative().outcome() != Outcome.HEURISTIC_FEASIBLE && !result.orderIds().isEmpty()) {
-            evaluateAlternative("Sequential priority", baseline.orderIds(), evaluations, priority, requirements, input, overrides);
+            evaluateAlternative("Sequential priority", baseline.orderIds(), evaluations, priority, input, overrides, captured);
             result.orderIds().stream().limit(MAX_EVALUATIONS - 2).forEach(excluded -> {
                 var reduced = dpInput.stream().filter(candidate -> candidate.orderId() != excluded).toList();
                 var next = algorithm.select(reduced, input.capacityMinutes());
                 evaluateAlternative("Knapsack without order #" + excluded, next.orderIds(),
-                    evaluations, priority, requirements, input, overrides);
+                    evaluations, priority, input, overrides, captured);
             });
         }
         var adopted = evaluations.values().stream()
@@ -207,14 +255,14 @@ class OrderSelection {
     }
 
     private void evaluateAlternative(String strategy, List<Long> ids, Map<List<Long>, Evaluation> evaluations,
-                                     List<ProductEnquiries.Detail> priority, List<ProductEnquiries.Detail> committed,
-                                     Request input, Overrides overrides) {
+                                     List<ProductEnquiries.Detail> priority, Request input, Overrides overrides,
+                                     DecisionInputs captured) {
         if (!ids.isEmpty() && !evaluations.containsKey(ids))
-            evaluations.put(ids, evaluate(strategy, ids, priority, committed, input, overrides));
+            evaluations.put(ids, evaluate(strategy, ids, priority, input, overrides, captured));
     }
 
     private Evaluation evaluate(String strategy, List<Long> ids, List<ProductEnquiries.Detail> priority,
-                                List<ProductEnquiries.Detail> committed, Request input, Overrides overrides) {
+                                Request input, Overrides overrides, DecisionInputs captured) {
         var chosen = priority.stream().filter(order -> ids.contains(order.id())).toList();
         var issues = new ArrayList<String>();
         var checks = new ArrayList<Check>();
@@ -222,10 +270,10 @@ class OrderSelection {
         var packing = new ArrayList<RoutedProduction.PackedBar>();
         var materialCost = new HashMap<Long, BigDecimal>();
         if (!chosen.isEmpty()) {
-            var requirements = new ArrayList<>(committed);
+            var requirements = new ArrayList<>(captured.committed());
             requirements.addAll(chosen);
-            checkMaterials(input.kerfMm(), requirements, issues, checks, packing, materialCost, overrides.allowRemnants());
-            checkSchedule(input, requirements, issues, checks, placements, overrides);
+            checkMaterials(input.kerfMm(), requirements, issues, checks, packing, materialCost, overrides.allowRemnants(), captured);
+            checkSchedule(input, requirements, issues, checks, placements, overrides, captured);
         }
         Outcome outcome = chosen.isEmpty() ? Outcome.NO_ELIGIBLE_SELECTION
             : issues.isEmpty() ? Outcome.HEURISTIC_FEASIBLE
@@ -285,21 +333,22 @@ class OrderSelection {
     }
 
     private void checkMaterials(int kerf, List<ProductEnquiries.Detail> group, List<String> issues,
-                                List<Check> checks, List<RoutedProduction.PackedBar> packing, Map<Long, BigDecimal> materialCost, boolean allowRemnants) {
+                                List<Check> checks, List<RoutedProduction.PackedBar> packing, Map<Long, BigDecimal> materialCost,
+                                boolean allowRemnants, DecisionInputs captured) {
         var demand = new LinkedHashMap<Material, List<StockCutting.Demand>>();
         long item = 0;
         var pieces = new HashMap<Long, RoutedProduction.Cut>();
         for (var order : group) for (var part : order.components()) {
-            var key = new Material(part.material(), part.grade(), part.profile());
+            var key = Material.of(part);
             demand.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new StockCutting.Demand(++item, part.lengthMm(), (int) part.quantity()));
             pieces.put(item, new RoutedProduction.Cut(order.id(), part.code(), part.lengthMm(), (int) part.quantity()));
         }
-        int minimumRemnant = store.profile.remnantMinimum();
+        int minimumRemnant = captured.minimumRemnantMm();
         for (var entry : demand.entrySet()) {
             var key = entry.getKey();
             String subject = key.code() + " / " + key.grade() + " / " + key.profile();
             try {
-                var stock = store.pricedStock(key.code(), key.grade(), key.profile());
+                var stock = captured.stock().stream().filter(row -> row.material().equals(key)).findFirst().orElseThrow().units();
                 var available = stock.stream().map(PricedStock::unit).filter(unit -> allowRemnants || !unit.remnant()).toList();
                 var values = new HashMap<Long, BigDecimal>();
                 stock.forEach(unit -> values.put(unit.unit().id(), unit.cost()));
@@ -326,8 +375,8 @@ class OrderSelection {
     }
 
     private void checkSchedule(Request input, List<ProductEnquiries.Detail> group, List<String> issues,
-                               List<Check> checks, List<SchedulingStrategy.Placement> placements, Overrides overrides) {
-        if (group.stream().mapToLong(order -> order.operations().size()).sum() > 200) {
+                               List<Check> checks, List<SchedulingStrategy.Placement> placements, Overrides overrides, DecisionInputs captured) {
+        if (group.stream().mapToLong(order -> order.operations().size()).sum() > MAX_ROUTED_OPERATIONS) {
             finding(issues, checks, "SCHEDULE", "Batch operations", "SEARCH_LIMIT",
                 "The selection and existing product commitments exceed the 200-operation evaluation budget.");
             return;
@@ -342,7 +391,7 @@ class OrderSelection {
             }
         }
         if (unsupportedRoute) return;
-        var employees = new ArrayList<>(store.planningEmployees(calendar, input.start(), input.end(), false));
+        var employees = new ArrayList<>(captured.employees());
         if (overrides.additionalShift() != null) {
             var shift = overrides.additionalShift();
             var resource = employees.stream().filter(employee -> employee.id()==shift.employeeId()).findFirst();
@@ -352,18 +401,12 @@ class OrderSelection {
             } else finding(issues, checks, "SCHEDULE", "Additional shift", "PROVEN_INFEASIBLE",
                 "The employee for the added shift is unavailable.");
         }
-        var machines = store.planningMachines().stream()
+        var machines = captured.machines().stream()
             .filter(machine -> overrides.unavailableMachine()==null || machine.id()!=overrides.unavailableMachine()).toList();
-        var bookings = new ArrayList<>(store.jdbc.query("""
-            SELECT employee_id,machine_id,start_epoch,end_epoch,status FROM assignments
-            WHERE status IN ('IN_PROGRESS','PAUSED') OR (status='ASSIGNED' AND start_epoch<? AND end_epoch>?)
-            """, (r, n) -> {
-            boolean protectedWork = !r.getString(5).equals("ASSIGNED");
-            return new SchedulingStrategy.Booking(r.getLong(1), r.getLong(2),
-                protectedWork ? input.start() : time.local(java.time.Instant.ofEpochSecond(r.getLong(3))),
-                protectedWork ? input.end() : time.local(java.time.Instant.ofEpochSecond(r.getLong(4))));
-        }, time.instant(input.end()).getEpochSecond(), time.instant(input.start()).getEpochSecond()));
-        var holidays = calendar.holidays();
+        var bookings = new ArrayList<>(captured.bookings());
+        var zone = ZoneId.of(captured.zone());
+        var rules = new AvailabilityRules();
+        var holidays = captured.holidays();
         record Step(ProductEnquiries.Detail order, ProductCatalogue.Operation operation) {
             String code() { return RoutedOperationDependencies.key(order.id(), operation.code()); }
             boolean cutting() { return RoutedOperationDependencies.cutting(operation); }
@@ -389,11 +432,11 @@ class OrderSelection {
                 if (after.get(dependency).isAfter(start)) start = after.get(dependency);
             }
             long seconds = operation.minutesPerUnit() * 60L * order.quantity();
-            if (seconds > 86400) {
+            if (seconds > MAX_OPERATION_SECONDS) {
                 finding(issues, checks, "SCHEDULE", code, "SEARCH_LIMIT", "The operation exceeds the 24-hour scheduling limit.");
                 continue;
             }
-            if (!input.start().isBefore(end) || Duration.between(time.instant(input.start()), time.instant(end)).getSeconds() < seconds) {
+            if (!input.start().isBefore(end) || Duration.between(rules.resolve(input.start(), zone), rules.resolve(end, zone)).getSeconds() < seconds) {
                 finding(issues, checks, "DEADLINE", code, "PROVEN_INFEASIBLE", "Operation duration cannot fit before the delivery cutoff.");
                 continue;
             }
@@ -403,7 +446,7 @@ class OrderSelection {
             }
             try {
                 var proposal = new GreedyScheduler().schedule(new SchedulingStrategy.Input(start, end,
-                    List.of(new SchedulingStrategy.Job(code, operation.skill(), seconds)), employees, machines, bookings, time.zoneId(), holidays));
+                    List.of(new SchedulingStrategy.Job(code, operation.skill(), seconds)), employees, machines, bookings, zone, holidays));
                 if (proposal.assignments().isEmpty()) {
                     finding(issues, checks, "SCHEDULE", code, proposal.limitReached() ? "SEARCH_LIMIT" : "UNKNOWN",
                         proposal.unscheduled().getFirst().reason());
