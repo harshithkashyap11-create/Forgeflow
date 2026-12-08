@@ -1,48 +1,30 @@
 # Architecture
 
-React and Bootstrap call a Spring Boot modular monolith. Spring serves the built frontend and enforces Basic authentication and CSRF for writes. An account resolves to an enabled employee and an explicit role, current department and factory authority. The H2 demo and Oracle use the same SQL extensions and business services.
+ForgeFlow runs as one Spring Boot application serving a React and Bootstrap workspace. Oracle owns operational data. The disposable H2 demo exercises the same services with fictional data.
 
-- `auth` manages persistent BCrypt accounts and offline bootstrap. `workforce` manages people, catalogs and machines.
-- `assignments` validates skill, machine availability, same-day shift, work-order material readiness and overlapping intervals. The production module uses this same service when committing or reassigning work.
-- `factory` manages commercial orders, inventory planning, production, quality and reporting. `algorithms` has no Spring, database or frontend dependencies.
-
-## Core records
-
-| Records | Purpose |
+| Module | Responsibility |
 | --- | --- |
-| `employee_accounts`, `employees`, `machines`, catalog tables | Identity, authority, department, skill, shift and availability. Catalog names/codes are stored on employee and machine records for compatibility with legacy records. |
-| `factory_orders`, `quality_inspections` | Commercial status, quote, demand, inspection and dispatch reference. A failed inspection is retained and blocks delivery. |
-| `stock_units`, `stock_movements` | Exclusive received units, available/reserved/consumed state, parent stock, lot, carried cost and movement history. |
-| `factory_plans`, `plan_orders`, `plan_bars`, `plan_cuts` | Immutable proposal contents, identified stock, quantity and remnant calculations, then approval and publication state. |
-| `work_orders`, `assignments`, `resource_disruptions`, `production_runs` | Published commitments, dated resource slots, active outages and start or pause clock. One published cutting batch creates one cutting work order. |
-| `order_financial_records`, `stock_returns` | Append-only payments, expenses, reversals and whole-unit supplier returns. |
-| `factory_audit`, `assignment_audit`, `workforce_audit` | Attributable state changes committed with the work they describe. |
+| Authentication and workforce | BCrypt accounts, revocable browser sessions, department permissions, factory profile, employee and machine capabilities, shifts, breaks, leave, holidays and disruptions |
+| Commercial | Immutable published product and BOM revisions, operation dependency graph, quote versions and stock-and-capacity selection reviews |
+| Materials | Compatible supply, purchase approval and inspected receipts, physical units and stock movements, finite cutting, measured consumption and remnant lineage |
+| Production | Routed commitments, employee and machine exclusivity, work clocks, progress and issues, versioned schedule and repair reviews |
+| Fulfilment and finance | Inspection and rework quantities, shipment reservations and delivery, invoice items, payments, allocations, expenses and reversals |
+| Reporting and Sandbox | Role-routed inbox, period and order reporting, saved alternatives based on version-checked live inputs |
 
-## Lock order and isolation
+The browser obtains a session and CSRF token. The server resolves the current employee, account version, factory authority and responsibilities on requests. Existing Basic API clients retain their stateless endpoint access. See the [permission matrix](PERMISSION_MATRIX.md) and [API guide](API_GUIDE.md).
 
-1. A write that can change planning state begins a JDBC transaction and locks `factory_planning_state(factory_id=1)` with `FOR UPDATE`.
-2. With that row held, read credentials and resources as needed, recheck the state and update domain rows. Insert audit/movement rows and increment the planning version before committing. All writers that touch a commitment take the factory row first, including workforce changes and account provisioning.
-3. Expensive packing happens outside the transaction. The proposal takes a version before reading demand and stock, checks it after reading, and verifies it under the lock before storing the plan. Approval checks the saved version, changes orders from approved to planned and reserves each available unit in the same transaction. Different drafts may show the same stock while they are unapproved. A stale draft is regenerated.
-4. Scenarios read a bounded input snapshot and run the same Java packing code. Comparison against an approved or published plan adds its own reserved units to the hypothetical pool. The scenario never writes a proposal, reservation, audit event or planning version.
+## Commitment protocol
 
-Serializing writers simplifies validation and makes a single shared resource safe across departments. The trade-off is one commitment writer per factory. A coarse version check can invalidate an unrelated draft and require regeneration. Reads and packing do not hold the planning lock. Assignment windows use half-open intervals. Started or paused work retains exclusive execution rights even if the scheduled end has passed.
+A writer takes the `factory_planning_state(factory_id=1)` row lock first, resolves the actor and revalidates the affected rows. Assignment, stock, order and audit changes commit together. Half-open intervals permit adjacent reservations. Started and paused work retains exclusive execution rights even beyond its booked end.
 
-## Cost and time
+Optimisation reads without the planning lock, checks the version surrounding its reads and calculation, then checks again at persistence or publication. A durable review captures its result, actor and version. Publication of a stale review fails and the operator regenerates it. The factory-wide lock serialises competing commitment writes.
 
-All money is decimal INR with a maximum of two fractional digits for posted quotes and unit costs. Material charged to an order is issued unit cost less reusable remnant value, allocated by the length it consumes including kerf. Rounding uses cumulative shares sorted by order ID so the total matches to the paisa. Remnants carry the balance at their original rate, with rounding on issue. The milestone assumes actual usage matches the recorded cut plan; there is no independent physical measurement input.
+Routed selection publishes jobs, predecessor links and exclusive stock reservations together. All cutting operations in a shared batch precede downstream material use. Completion consumes measured input and creates reusable remnants in the same transaction. A specialist records inspected quantities before Dispatch can reserve them. Invoice quantity is bounded by delivered quantity. [Relational model](ER_DIAGRAM.md) · [Cost and metrics](PROFITABILITY_MODEL.md)
 
-The estimated cost is recorded with the quote. Active production seconds are recorded across start, pause and resume. A batch splits measured time by finished piece length. The conversion amount uses a demo rate of INR 600 per active hour. Modeled contribution at dispatch is quoted revenue less material, recorded order expenses and modeled conversion. Payments are tracked separately and do not change contribution. The result excludes burden, wages and statutory profit. Financial references are unique across payments and expenses; corrections are full append-only reversals with a reason. A manager may then enter a new record with a new reference.
+The execution clock measures seconds between instants. Workspaces display factory-local civil times using the configured IANA time zone. Historical timestamps undergo an operator-reviewed migration when their instant cannot be inferred uniquely. [Database guide](DATABASE.md)
 
-Schedules and operation timestamps use factory wall time in the configured IANA zone, default `Asia/Kolkata`. Keep that setting consistent across the deployment. Demo execution permits recording a scheduled assignment outside its time slot so the faculty walkthrough can run on any day. Exclusive resource checks still apply.
+## Isolation and limitations
 
-## Deployment boundaries
+The Sandbox persists assumptions, captured planning version and candidate results in scenario tables. Simulation cannot publish production, purchase or financial records. Stored results can be reopened. The inputs refer to a version of the live model, so an old result cannot be recomputed after all underlying data has changed.
 
-Basic credentials are only retained in the current page's memory. Mutating calls require a same-origin CSRF cookie and request token. The default listener binds to loopback. TLS, rate limiting, credential recovery and production monitoring are deployment work. The application models one factory, one cutting work order per batch and whole-order inspection/dispatch.
-
-## Schedule proposals and scenarios
-
-The standalone scheduling interface consumes a bounded, version-checked factory snapshot. The schedule and repair services calculate outside the lock and retain at most 256 temporary, owner-bound proposals apiece in server memory. Publication locks the factory row first, rechecks identity and snapshot version, and commits through the existing assignment validator and audit tables in one transaction. An informational disruption scenario runs the same repair calculation without retaining a proposal or changing database records. See [scheduling notes](algorithms/SCHEDULING.md) for scope, interruption and time limitations.
-
-## Supplier returns
-
-An Inventory operator or factory manager may return a whole, available original receipt to its supplier. The return ledger carries the original unit ID, length, lot and full original carrying cost through the linked stock record. A unique return row removes the unit from the planning pool; the underlying legacy status remains AVAILABLE and must always be interpreted together with `stock_returns`. Reserved units, consumed units and remnants are ineligible. Return insertion, audit, and version change share the planning lock and transaction. This records physical removal, not a supplier refund or accounting journal. A previously released reservation may be returned once it is available.
+Application services own transaction boundaries. Oracle constraints and the read-only reconciliation procedure independently check selected invariants. The system models one factory, with bounded searches and a factory-wide write lock. Persistent deployment is documented in the [operator guide](OPERATIONS.md).

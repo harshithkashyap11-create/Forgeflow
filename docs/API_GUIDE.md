@@ -1,0 +1,22 @@
+# Operator API and lifecycle guide
+
+All paths below are under `/api/v1`. The authenticated principal supplies identity. The server checks the operation, department and resource ownership. Browser writes use the session cookie and the CSRF token returned by the session endpoints. For normal usage, the workspace chooses the available actions for the signed-in account. [Permission matrix](PERMISSION_MATRIX.md)
+
+| Path family | Operator action and invariants |
+| --- | --- |
+| `/health`, `/session`, `/session/csrf` | Check health and obtain the active session and CSRF information |
+| `/workforce/employees`, `/workforce/machines` | Set primary skill, additional capabilities and availability. Changes that invalidate confirmed assignments are rejected |
+| `/workforce/accounts`, `/workforce/accounts/responsibilities` | Assign specialist responsibilities, provision accounts and revoke access through factory management |
+| `/factory/products`, `/factory/product-enquiries` | Publish a BOM and operation graph, create an enquiry, create a quote and act on its explicit version |
+| `/factory/order-selection`, `/factory/order-selection/{id}/approve` | Compare aggregate choices, check stock and capacity, and atomically publish an approved feasible assessment |
+| `/factory/procurement/shortages/{orderId}`, `/factory/purchases`, `/factory/purchase-lines/{lineId}/receipts` | Check dimensional supply, request and approve a purchase, place it, and post inspected goods against outstanding quantity |
+| `/factory/stock`, `/factory/stock/{id}/control`, `/factory/stock/{id}/return` | Receive, issue, quarantine, scrap, adjust or return individual physical units |
+| `/factory/schedules`, `/factory/repairs`, `/factory/disruptions` | Preview, reopen and publish a versioned proposal. Record an actual disruption explicitly |
+| `/factory/jobs/{id}` subpaths | Fetch instructions, start/pause/resume/complete work, submit cumulative progress, log issues and review completion or measure reserved stock |
+| `/factory/orders/{id}/fulfilment`, `/quality`, `/rework`, `/shipments` | Inspect produced quantities, complete rework, reserve accepted units, release or cancel shipment, then confirm delivery |
+| `/factory/orders/{id}/invoices`, `/financial-records`, `/cost` | Invoice delivered quantities, record and allocate receipts, reverse prior entries and inspect source costs |
+| `/factory/notifications`, `/factory/executive`, `/factory/sandbox` | Read role-routed events, review a period and save versioned counterfactual comparisons |
+
+Read-only methods use GET. Mutations use POST or PUT as declared by their controllers. Invalid inputs return 400. Missing credentials return 401, disallowed access returns 403, and state or stale-version conflicts return 409. Retain the receipt operation reference and original payload for retries. A same-reference stock receipt with equal normalized content returns its original stock identity. A changed payload yields 409. Unique commercial and payment references prevent a second posting.
+
+The product flow is enquiry → quote version → internal approval → customer acceptance → selected and confirmed → scheduled and produced → inspected → shipped → delivered. An amended quote returns to approval. Rework returns its quantity to inspection. Accepted quantities can move independently through partial shipment and delivery. A delivered quantity can be billed independently of a receipt or its allocation. Legacy cut-to-length endpoints remain applicable to simple piece orders.

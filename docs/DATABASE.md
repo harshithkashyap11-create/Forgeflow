@@ -1,6 +1,6 @@
 # Oracle database installation and upgrades
 
-The application expects one private Oracle application schema with tablespace quota and privileges to connect and create tables and identity sequences. Use a distinct schema for a demo. The prototype requires the Oracle syntax used by the existing schema, including identity columns.
+The application expects one private Oracle application schema with tablespace quota and privileges to connect and create tables, identity sequences, the machine capability view and the read-only reconciliation procedure. Use a distinct schema for a demo. The prototype requires the Oracle syntax used by the existing schema, including identity columns.
 
 Run SQL*Plus or SQLcl **from the project's database directory** with the application schema connected. The scripts use paths relative to that directory.
 
@@ -24,10 +24,19 @@ Run SQL*Plus or SQLcl **from the project's database directory** with the applica
 | 16 | `migrations/V016__stock_specs.sql` |
 | 17 | `migrations/V017__order_selection.sql` |
 | 18 | `migrations/V018__procurement.sql` |
+| 19 | Routed jobs, dependencies, stock reservations and bar measurements |
+| 20 | Configured inspection, rework and shipment quantities |
+| 21 | Invoice items and allocations |
+| 22 | Saved Factory Sandbox scenarios |
+| 23 | Worker progress, issues, review and notifications |
+| 24 | Durable schedule and repair proposals |
+| 25 | Executive reporting indexes and overhead ledger |
+| 26 | Oracle production and fulfilment invariant procedure |
+| 27 | Additional machine capabilities and a compatibility view for legacy machines |
 
 For an empty schema run `@install.sql`. It adds the one factory lock row and records the applied versions in `forgeflow_schema_history`. The optional `@demo.sql` adds known fictional passwords and records. Use it only immediately after a disposable install.
 
-For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 18). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
+For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 27). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
 
 Verify with:
 
@@ -36,7 +45,7 @@ SELECT version_no, description, installed_at FROM forgeflow_schema_history ORDER
 SELECT factory_id, planning_version FROM factory_planning_state;
 ```
 
-For a schema already at version 5 through 17, stop writers, back up and run the corresponding `@upgrade-from-vNN.sql` once, where `NN` is the installed version. Inspect the schema history before applying the script.
+For a schema already at version 5 through 26, stop writers, back up and run the corresponding `@upgrade-from-vNN.sql` once, where `NN` is the installed version. Inspect the schema history before applying the script.
 
 Oracle DDL commits implicitly. If a script stops partway, inspect the schema and ledger before applying any further DDL. Restore the stopped factory from its backup or reconcile the schema with an operator-reviewed forward repair. Do not repeat a partially applied script blindly. Version 4 adds new data that cannot be dropped without losing its history.
 
@@ -63,7 +72,7 @@ java -Dloader.main=com.forgeflow.auth.BootstrapManager \
 
 The manager can then provision other accounts from **Factory setup**. Keep any demo schemas and passwords separate from persistent factory records.
 
-Schedule and repair previews use the existing planning version, assignments and audit tables; scheduling previews themselves add no schema version or migration. Previews are temporary application memory, not durable database records. See the Oracle verification guide for executed checks and remaining coverage.
+Schedule and repair reviews are durable, with their owner, captured planning version, proposal and approval state. Factory Sandbox separately stores its assumptions and candidate results. See the [ER diagram](ER_DIAGRAM.md), [Oracle verification](ORACLE_VERIFICATION.md) and [recovery instructions](OPERATIONS.md).
 
 ## Legacy assignment and production times
 

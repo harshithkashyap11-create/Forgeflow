@@ -29,4 +29,6 @@ Follow the [database guide](docs/DATABASE.md) for schema creation, upgrades, con
 
 The packaged app listens on loopback by default. The Oracle profile defaults to a secure browser session cookie. Serve that workspace over HTTPS through a trusted reverse proxy and set the HTTP bind address and port for the deployment environment. Keep Oracle credentials outside the repository.
 
-The [architecture](docs/ARCHITECTURE.md), [permission matrix](docs/PERMISSION_MATRIX.md) and [algorithm notes](docs/algorithms/) describe the current model and its limits.
+The [architecture](docs/ARCHITECTURE.md), [permission matrix](docs/PERMISSION_MATRIX.md) [algorithm notes](docs/algorithms/) and [API guide](docs/API_GUIDE.md) describe the current model and its limits.
+
+[Deployment and recovery](docs/OPERATIONS.md) · [ER diagram](docs/ER_DIAGRAM.md) · [Benchmark report](docs/BENCHMARK_REPORT.md) · [Syllabus mapping](SYLLABUS_MAP.md)

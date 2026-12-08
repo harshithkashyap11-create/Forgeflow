@@ -1,6 +1,6 @@
 # Oracle integration verification
 
-On 7 December 2026 a disposable Oracle AI Database Free instance passed the fresh version 10 install, the version 3, 5 and 9 upgrades, and all seven opt-in transaction tests. These include the concurrent receipt retry and payload conflict. The v9 fixture had an active New York production clock at 2024-11-03 00:30 and 123 accumulated seconds. The upgraded application migrated that clock to 2024-11-03 04:30 UTC with the accumulated time preserved. Backup and restore remain separate acceptance checks. It uses the existing SQL scripts, Oracle JDBC driver, Maven and SQL*Plus or SQLcl; no migration framework or container dependency is required.
+Oracle AI Database Free Lite 23.26.4.0.0 passed the fresh v27 installation, the v3 and v5 data-preservation fixtures, and all twenty-one independent v6–v26 upgrade entry points. Each independent upgrade installed its starting prefix into a new schema, set a planning version of 42, applied the appropriate upgrade script and verified schema history, planning version and reconciliation. The separate New York v9 fixture preserved 123 accumulated seconds and converted the active timestamp to 2024-11-03 04:30 UTC. SQL reconciliation passed on populated fixtures and the separate recovered schema. The recovered application passed health, authentication and operational reads. The opt-in run covers twelve tests. [Recovery instructions and Data Pump limitation](OPERATIONS.md)
 
 ## Isolation and credentials
 
@@ -43,10 +43,10 @@ With `FF_TEST_FRESH` seeded by the fresh check and the three database variables 
 
 ```sh
 (cd backend && FORGEFLOW_ORACLE_TEST=1 ./mvnw \
-  -Dtest=OracleAssignmentRaceTest,OraclePublicationRaceTest,OracleFactoryTransactionVerificationTest test)
+  -Dtest=OracleAssignmentRaceTest,OraclePublicationRaceTest,OracleFactoryTransactionVerificationTest,OracleProductCatalogueTest test)
 ```
 
-The tests use actual service transactions and two worker threads for competing employee/machine assignments, stock reservations, schedule publication and repair publication. They assert that only one competing commitment succeeds. They also inject a temporary audit constraint to verify financial-record and planning-version rollback, and exercise a fictional receipt, reservation, consumption, remnant, supplier return, payment, expense and contribution reconciliation. The audit constraint is created and dropped only in the disposable schema; Oracle DDL commits, so do not run that test on a real schema.
+The tests use actual service transactions and two worker threads for competing employee/machine assignments, stock reservations, schedule publication and repair publication. They assert that only one competing commitment succeeds. They also inject a temporary audit constraint to verify financial-record and planning-version rollback, and exercise product quoting, routed production, quality, concurrent partial dispatch, finance, Sandbox isolation and a fictional receipt, reservation, consumption, remnant, supplier return, payment, expense and contribution reconciliation. The audit constraint is created and dropped only in the disposable schema; Oracle DDL commits, so do not run that test on a real schema.
 
 The verification tests leave some uniquely tagged fictional orders, stock, plans, financial records, audit rows and incremented planning versions in the test schema so that reconciliation can be inspected. They remove the temporary audit constraint and clean up the assignment, publication and repair race fixtures. On interruption, a temporary constraint or fixtures may remain; inspect the disposable schema or recreate it before retrying. No credentials are passed as Maven arguments. Run `@verification/reconcile.sql` again in `FF_TEST_FRESH` after the tests.
 

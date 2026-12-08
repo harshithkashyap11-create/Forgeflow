@@ -32,3 +32,14 @@ For cookie-based clients, read the CSRF token at `GET /api/v1/session/csrf`, sub
 ## Departmental responsibilities
 
 Factory administrators can grant multiple compatible responsibilities to an ordinary account. Finance clerks can record and review payments and expenses. Finance managers can also reverse them. Quality inspectors can record shop-floor inspections without access to prices or payment records. A Sales manager can approve quotes up to the currently configured limit. Factory management and executives retain their existing approval authority. Moving an employee outside the department removes effective access granted by that department. Changing responsibilities revokes existing browser sessions and records the old and new grants in the audit trail.
+
+| Responsibility or role | Product workflow access |
+| --- | --- |
+| Factory manager | Publish product revisions and selected routed work, configure criteria and rates and manage factory records |
+| Sales or Sales approver | Record product enquiries and quotes. Grant and quote limit determine approval authority |
+| Procurement | Maintain suppliers and purchasing. Procurement manager or factory manager approves requests |
+| Inventory | Record inspected receipts and control physical stock |
+| Quality or authorised Cutting supervisor | Record inspection and rework dispositions. Commercial ledgers remain restricted |
+| Dispatch | Reserve accepted stock, release or cancel a reservation and record delivery |
+| Finance | Issue invoices and record or allocate payments. Reversal requires management authority |
+| Executive | Review period results and saved scenarios |

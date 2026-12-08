@@ -1,26 +1,31 @@
-# Faculty demo · One factory working day
+# Faculty demonstration
 
-Start a fresh demo as described in the [README](../README.md). All accounts below are fictional and use `forgeflow-demo`. The seed already schedules Ravi and saw 1 from 10:00 to 12:00 on 12 January 2027 in factory time. The walkthrough uses this fixed date.
+Use a fresh packaged fictional demo from the [README](../README.md). The default accounts are `manager`, `worker`, `supervisor`, `sales`, `inventory`, `dispatch` and `executive`. They all use the fiction-only password `forgeflow-demo`. The manager handles the Finance action in this fixture. The specialist Finance and Quality permission boundaries have separate API tests.
 
-1. **Sales.** Sign in as `sales` and create two enquiries for `AL-30`. Use **Northbank Shopfront**, three 3,400 mm pieces, and **Harbor Brackets**, three 2,500 mm pieces. Save quotes with expected cost and selling price. Show that a Sales account has no cutting controls.
-2. **Executive.** Approve both quotes as `executive`.
-3. **Inventory.** As `inventory`, receive four 6,000 mm bars of `AL-30` at INR 600 per bar, lot `FACULTY-AL30`. Each bar gets a stock ID.
-4. **Cutting.** As `manager`, open **Plans**, select both orders and generate a proposal with 3 mm kerf. Inspect stock IDs, order quantities and available offcuts. Each of the three bars holds one piece from each order and leaves 94 mm. Cutting the two orders separately would use five bars (three for the 3,400 mm pieces and two for the 2,500 mm pieces). In **Scenario**, select the saved draft and exclude its first stock unit. Compare the proposed change before approving the live plan. To demonstrate stale approval, generate two drafts for the same orders, approve one and try to approve the other. Approve and reserve the first plan, then publish it.
-5. **Scheduling conflict.** Try Ravi and saw 1 from 11:00 to 12:00. The existing schedule rejects the overlapping slot. Review the suggested 12:00 start and confirm the corrected slot. To demonstrate concurrency from separate browser logins, open the original **Assignments** workspace as manager and supervisor, choose different available legacy work orders and submit overlapping requests for the same employee and machine. One commitment wins. Use an otherwise free time such as 15:00 and keep the demo plan's 12:00 slot separate.
-6. **Disruption.** In **Production**, report saw 1 unavailable. Reassign the unstarted plan to saw 2 and enter a reason. Use **Manager priority override** for the audit example. Try a conflicting time first to show that priority never bypasses availability. Clear the disruption when the saw is back in service.
-7. **Production.** Sign in as `worker`. Open cutting instructions, then start, pause, resume and complete the assigned job. Completion consumes the original bars and saves usable offcuts with their source stock IDs.
-8. **Quality and dispatch.** As `supervisor`, accept all three Shopfront pieces, and accept only two Brackets pieces to show the rejected state. As `dispatch`, ship Shopfront with reference `FACULTY-001`. The Brackets order stays blocked.
-9. **Cost and audit.** As `executive`, open the Shopfront cost summary and compare quoted cost with recorded material and time-based conversion. Visit **History** to show the reservation, consumption, remnant and override history.
-10. **Algorithm comparison.** Run the [fixed-input benchmark](algorithms/CUTTING.md#reproducible-comparison). The expected test case demonstrates a difference in stock use without claiming that either heuristic always wins.
+## Routed factory walkthrough
 
-On a fresh demo, **Factory setup** can also show how a manager adds a catalog entry, assigns a shift and provisions an employee login. Use fictional names and passwords.
+1. Open the demo as manager. In **Factory setup**, enter a fictional profile for Apex Aluminium Works, add the ASSEMBLY and NESTING skills and give Ravi the ASSEMBLY qualification. Add the assembly bench with NESTING as its primary capability and ASSEMBLY as an additional capability.
+2. In **Products**, publish Apex frame with two 900 mm AL-30 components per unit, grade 6063 and profile 30 MM TUBE. Add CUT for eight minutes per unit and ASSEMBLE for five minutes, with CUT as its predecessor.
+3. In **Orders**, create a two-unit enquiry for Fictional Frame Buyer at ₹5,000 and a one-unit enquiry for Fictional Annex Buyer at ₹3,000. Calculate each quote, approve it and record customer acceptance. Use the future fixture dates in the script or choose valid future dates.
+4. In **Procurement**, add a supplier and a ₹600 specification for compatible 6,000 mm bars. Check Order #1 for a shortage, request two bars including a spare, approve the purchase and record the supplier reference. Sign in as Inventory and inspect and receive the two bars.
+5. Sign in as manager and select both orders. Review **Proposed stock and cuts** and **Proposed operation slots**. One bar contains four cuts for the first order and two for the second. Confirm and publish. Report Machine #1 unavailable and review and approve the repair. The proposal moves affected work and preserves the shared material dependency.
+6. Sign in as Worker for the first cutting operation. Start it and measure both orders' outputs on the shared bar. Six 900 mm cuts plus 18 mm loss and a 582 mm reusable tail reconcile the 6,000 mm source. Complete the first job and attempt its assembly to see the dependency conflict. The supervisor executes the other assigned cutting job. Ravi can then finish the first order's ASSEMBLE operation with cumulative progress of two.
+7. Configure an inspection criterion as manager. As Supervisor, accept one frame and send the other to rework. Record rework and re-inspect the second unit. As Dispatch, reserve and release one accepted unit under `SHIP-BROWSER` and record its actual delivery.
+8. Back as manager, issue `INV-BROWSER` for the delivered unit and apply a ₹750 payment. Verify ₹1,750 outstanding and ₹361.20 actual material charged to Order #1. Review separately recorded labour and machine costs.
+9. As Executive, load a period covering the invoice date. Check revenue and the invoiced order contribution, then save a hypothetical order in **Sandbox** using the spare bar. Inspect the verified shortlist and reopen the saved result. The second live order can remain in production.
 
-## Schedule and repair preview
+## Browser replay
 
-After publishing a cutting plan, open **Production → Generate production schedule**, choose a single-day factory-time window and a common estimated duration, and preview. Review each proposed resource and time and any unscheduled explanation; explicitly publish the reviewed assignments. Change factory planning data after a preview to demonstrate the stale-proposal rejection. In **Propose a schedule repair**, enter an employee or machine ID, or choose a delayed assignment ID and delayed start; compare the original and proposed slots and approve only a feasible repair. A reported real outage is recorded separately in **Resource disruptions**. The **Scenario** tab runs the same disruption calculation without publishing; compare the version and records before and after. Started and paused work is protected. In **Cutting planner**, the comparison button runs first fit, best fit and a bounded exact search for at most 20 pieces of identical unlimited stock. Exact comparison does not reserve inventory.
+Playwright CLI runs the scenario from a fresh packaged demo and its own Chromium session. From the repository root:
 
-## Financial records and supplier return (fictional)
+```sh
+playwright-cli -s=forgeflow-faculty open http://127.0.0.1:8080
+playwright-cli -s=forgeflow-faculty run-code --filename=frontend/verification/faculty-workflow.js
+playwright-cli -s=forgeflow-faculty close
+```
 
-As manager, quote an order at INR 2,500 with estimated cost INR 1,200. On its order card record a payment of INR 1,000 with reference `DEMO-PAY-001` and an order expense of INR 150 with reference `DEMO-EXP-001`, using the transaction date. Open the financial history and cost summary: payments are separate from costs; after production and dispatch the recorded expense reduces modeled contribution. A wrong entry can be reversed with a reason, then re-entered with a new reference.
+Restart the fictional demo before replaying the same fixture. `frontend/verification/receipt-reload.js` separately drops a committed warehouse receipt response and checks that a browser reload safely resubmits the original operation.
 
-As inventory, receive a separate whole 6,000 mm `AL-30` unit at INR 600, lot `DEMO-RETURN`, then return that available original unit with reference `DEMO-RETURN-001` and a reason. Its full 6,000 mm and INR 600 carrying value leave the available stock pool; it cannot be returned again. History shows the supplier return. This does not record a supplier refund.
+## Cut-to-length comparison
+
+The simple piece-order workflow remains available. Combining three 3,400 mm pieces and three 2,500 mm pieces on 6,000 mm stock with 3 mm kerf uses three bars. Separate runs use five. Compare first fit, best fit and bounded exact identical-stock packing in the **Cutting planner**. [Reproducible benchmarks](BENCHMARK_REPORT.md)
