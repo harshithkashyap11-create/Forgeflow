@@ -10,7 +10,7 @@ Starting point: `c6a69cf1aa133ca4bf2681abb42709fed441f0f5` on `main`. Delivery b
 | 4 · Cut exceptions | Exact planned measurements required. `RoutedProduction`, `RoutedMaterial.jsx` | Record rejected output, reconcile stock and route exactly the outstanding replacement | Open; depends on routed production and stock accounting |
 | 5 · Order changes | Quote cancellation and shipment release exist. `OrdersService`, routed commitments and billing | Atomically cancel reviewed unstarted work and explicitly close settled orders | Open; coordinate lifecycle and reservations |
 | 6 · Quality states | Quantity ledgers discriminate rework, aggregate status can say rejected. `Fulfilment`, `FulfilmentPanel.jsx` | Distinguish each actionable stage including final rejection through reinspection and partial shipment | Verified on H2, Oracle and Chromium |
-| 7 · Operational timing | Execution clocks and active exclusions exist. `ProductionService`, `FactoryTime` | Enforce early start policy, expose actual times and test overruns and repair | Open; depends on scheduling and controlled fixtures |
+| 7 · Operational timing | Execution clocks and active exclusions exist. `ProductionService`, `FactoryTime` | Enforce early start policy, expose actual times and test overruns and repair | Verified on H2, Oracle and Chromium |
 | 8 · Selection explanation | Review captures aggregate models and placement. `OrderSelection`, `OrderSelection.jsx` | Expose inputs, postponement reasons, current version and outcome limits | Verified on H2, Oracle and Chromium |
 | 9 · Order costs | Quotes capture estimates and ledger records actual entries. `OrdersService`, `ExecutiveReport` | Compare compatible bases, preserve rounding and explain report periods | Verified on H2, Oracle and Chromium |
 | 10 · Sandbox replay | Saves assumptions and results. `FactorySandbox`, `Sandbox.jsx` | Replay a complete immutable versioned snapshot after live data changes | Verified on H2, Oracle and Chromium |
@@ -36,3 +36,7 @@ Ten product and planning cases passed on H2 and the same ten passed on a fresh v
 ## Order-cost verification
 
 Thirteen focused H2 cases, the Oracle cost comparison witness, the frontend build and the packaged Chromium flow passed. The two-period fixture verifies cumulative rounding, late expense recognition, a reversal and current-record restatement. The browser verified the measured material charge after remnant credit, the captured conversion charges and the allocation to a partially delivered order.
+
+## Operational timing verification
+
+Nine focused H2 clock and repair cases and four Oracle clock cases passed. The overrun test kept the first assignment active after its planned end and exercised a repair for the following assignment, with both resources switched to a different available pair. The Spring clock tests include daylight-saving gaps and folds. The v28 Oracle upgrade and v29 fresh installation reconciled. The packaged Chromium replay rejected an early start, advanced the disposable demo clock, and completed the ordinary production and billing workflow.

@@ -1,5 +1,9 @@
 package com.forgeflow.factory;
 
+import com.forgeflow.factorytime.FactoryTime;
+import java.time.Instant;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class FactoryJourneyTest {
     private static final String PASSWORD = "forgeflow-demo";
     @Autowired MockMvc mvc;
+    @MockitoSpyBean FactoryTime time;
     @Autowired JdbcTemplate jdbc;
     @Autowired InventoryPlanningService inventory;
     @Autowired ObjectMapper json;
@@ -48,6 +53,7 @@ class FactoryJourneyTest {
             .andExpect(status().isCreated()), "id");
         send("sales", "/jobs/" + job + "/transition/start", Map.of()).andExpect(status().isForbidden());
         send("worker", "/jobs/" + job + "/transition/complete", Map.of()).andExpect(status().isConflict());
+        setTimeToSlotStart(job);
         send("worker", "/jobs/" + job + "/transition/start", Map.of()).andExpect(status().isOk());
         send("worker", "/jobs/" + job + "/transition/pause", Map.of()).andExpect(status().isOk());
         send("worker", "/jobs/" + job + "/transition/resume", Map.of()).andExpect(status().isOk());
@@ -91,6 +97,7 @@ class FactoryJourneyTest {
             """);
         long job = field(send("manager", "/plans/" + plan + "/assign", Map.of("employeeId",1,"machineId",1,"start","2027-01-13T15:00:00","end","2027-01-13T16:00:00"))
             .andExpect(status().isCreated()), "id");
+        setTimeToSlotStart(job);
         send("worker", "/jobs/" + job + "/transition/start", Map.of()).andExpect(status().isOk());
         send("worker", "/jobs/" + job + "/transition/complete", Map.of()).andExpect(status().isOk());
         assertThat(jdbc.queryForObject("SELECT length_mm FROM cutting_scrap WHERE stock_id=?", Integer.class, stock)).isEqualTo(394);
@@ -219,4 +226,9 @@ class FactoryJourneyTest {
         return mvc.perform(post(route).with(httpBasic(actor, PASSWORD)).with(csrf()).contentType("application/json")
             .content(json.writeValueAsBytes(body)));
     }
+    private void setTimeToSlotStart(long job) {
+        long start = jdbc.queryForObject("SELECT start_epoch FROM assignments WHERE id=?", Long.class, job);
+        org.mockito.Mockito.doReturn(Instant.ofEpochSecond(start)).when(time).nowInstant();
+    }
+
 }

@@ -11,7 +11,7 @@ async (page) => {
     await go("Sign in");
     await button(page,"Production").waitFor();
   };
-  const date = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const date = "2036-01-07";
   await page.getByRole("button",{name:/Open demo as manager/}).click();
   await go("Factory setup");
   await fill(page, {"Factory name":"Apex Aluminium Works",Address:"10 Fictional Lane","Hourly machine rate":"360"});
@@ -118,6 +118,22 @@ async (page) => {
   await go("Add inspection criterion");
   await text("Inspection criterion saved.");
 
+  const clockSession = await page.context().browser().newContext();
+  const api = new URL("/api/v1",page.url()).href;
+  const csrf = await (await clockSession.request.get(`${api}/session/csrf`)).json();
+  const clockLogin = await clockSession.request.post(`${api}/session/login`,{
+    headers:{"X-CSRF-TOKEN":csrf.csrfToken},form:{username:"manager",password:"forgeflow-demo"},
+  });
+  if (!clockLogin.ok()) throw new Error("Could not start the demo clock session.");
+  const manager = await (await clockSession.request.get(`${api}/session`)).json();
+  const advanceTo = async (code) => {
+    const workspace = await (await clockSession.request.get(`${api}/factory`)).json();
+    const job = workspace.jobs.find((entry) => entry.workOrder === code && entry.status === "ASSIGNED");
+    const response = await clockSession.request.post(`${api}/demo/clock`, {
+      headers:{"X-CSRF-TOKEN":manager.csrfToken},data:{factoryTime:job.scheduledStart},
+    });
+    if (!response.ok()) throw new Error("Start the packaged demo with --forgeflow.demo.clock-control=true.");
+  };
   await go("Sign out");
   await signIn("worker");
   await go("Production");
@@ -127,6 +143,9 @@ async (page) => {
   const cutting = production("RO-1-1", "CUT");
   const secondCutting = production("RO-1-2", "CUT");
   const assemblyJob = production("RO-1-3", "ASSEMBLE");
+  await button(cutting,"Start work").click();
+  await text(/cannot begin before its scheduled start/);
+  await advanceTo("RO-1-1");
   await button(cutting,"Start work").click();
   await button(cutting,"Show batch material and measurements").click();
   await fill(cutting,{"Order #1 SIDE quantity":"4","Order #1 SIDE measured length (mm)":"900",
@@ -141,11 +160,13 @@ async (page) => {
   await go("Sign out");
   await signIn("supervisor");
   await go("Production");
+  await advanceTo("RO-1-2");
   await button(secondCutting,"Start work").click();
   await button(secondCutting,"Complete work").click();
   await go("Sign out");
   await signIn("worker");
   await go("Production");
+  await advanceTo("RO-1-3");
   await button(assemblyJob,"Start work").click();
   await button(assemblyJob,"Show progress and issues").click();
   await fill(assemblyJob,{"Cumulative completed units":"2"});
@@ -153,6 +174,7 @@ async (page) => {
   await text("Progress recorded.");
   await button(assemblyJob,"Complete work").click();
   await text("Production status updated.");
+  await clockSession.close();
 
   await go("Sign out");
   await signIn("supervisor");

@@ -580,7 +580,8 @@ export default function FactoryWorkspace({ auth, request }) {
       {!data.jobs.length && <p>No production jobs in your workspace.</p>}
       {data.jobs.map((job) => <Panel title={`${job.workOrder} · Assignment #${job.id}`} key={job.id}>
         <p>{status(job.status)} · Employee #{job.employeeId} · Machine #{job.machineId} · {job.scheduledStart.replace("T", " ")}
-          {" to "}{job.scheduledEnd.replace("T", " ")}</p>
+          {" to "}{job.scheduledEnd.replace("T", " ")} planned in factory time</p>
+        {job.timing && <JobTiming timing={job.timing} zone={data.zone} />}
         {!["REPLACED", "CANCELLED"].includes(job.status) && <Action busy={pending} onClick={() => run(async () => {
           const rows = await request(`/factory/jobs/${job.id}/instructions`);
           setInstructions((data) => ({ ...data, [job.id]: rows }));
@@ -702,6 +703,21 @@ function ProductQuoteDetails({ details, amount, sales, canApprove, pending, chan
       </li>)}</ul>
     </details>}
   </div>;
+}
+
+function JobTiming({ timing, zone }) {
+  const format = new Intl.DateTimeFormat(undefined, {
+    timeZone: zone, year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit",
+  });
+  const recorded = [
+    ["Started", timing.actualStartedAt], ["Last paused", timing.lastPausedAt],
+    ["Last resumed", timing.lastResumedAt], ["Finished", timing.actualFinishedAt],
+  ].filter(([, instant]) => instant);
+  return <>
+    {recorded.length > 0 && <p>{recorded.map(([label, instant]) => `${label} ${format.format(new Date(instant))}`).join(" · ")}</p>}
+    {timing.overrun && <p role="status">{timing.actualFinishedAt ? "Finished after the planned end." :
+      "Active work has overrun its slot. Preview a repair for the affected upcoming assignments."}</p>}
+  </>;
 }
 
 function CostSummary({ cost: comparison }) {

@@ -16,7 +16,11 @@ Use a fresh packaged fictional demo from the [README](../README.md). The default
 
 ## Browser replay
 
-Playwright CLI runs the scenario from a fresh packaged demo and its own Chromium session. From the repository root:
+Start a fresh packaged demo with the replay clock enabled, then run the workflow in an isolated Chromium session. The clock control is available only to the factory manager in the opt-in demo profile. From the repository root:
+
+```sh
+java -jar backend/target/forgeflow-0.1.0-SNAPSHOT.jar --spring.profiles.active=demo --forgeflow.demo.clock-control=true
+```
 
 ```sh
 playwright-cli -s=forgeflow-faculty open http://127.0.0.1:8080

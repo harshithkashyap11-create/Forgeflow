@@ -1,5 +1,9 @@
 package com.forgeflow.factory;
 
+import com.forgeflow.factorytime.FactoryTime;
+import java.time.Instant;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -19,6 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 class ProductCatalogueTest {
     @Autowired MockMvc mvc;
+    @MockitoSpyBean FactoryTime time;
     @Autowired ObjectMapper json;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
@@ -111,9 +116,11 @@ class ProductCatalogueTest {
             WHERE j.order_id=? ORDER BY a.start_epoch
             """, Long.class, order);
         org.assertj.core.api.Assertions.assertThat(jobs).hasSize(2);
+        setTimeToSlotStart(jobs.get(1));
         send("worker", "/jobs/" + jobs.get(1) + "/transition/start", Map.of()).andExpect(status().isConflict());
         for (int index = 0; index < jobs.size(); index++) {
             long job = jobs.get(index);
+            setTimeToSlotStart(job);
             send("worker", "/jobs/" + job + "/transition/start", Map.of()).andExpect(status().isOk());
             if (index == jobs.size() - 1) {
                 send("worker", "/jobs/" + job + "/transition/complete", Map.of()).andExpect(status().isConflict());
@@ -151,7 +158,7 @@ class ProductCatalogueTest {
             shipmentId=json.readTree(success.getResponse().getContentAsString()).get("shipments").get(0).get("id").asLong();
         }
         send("dispatch","/orders/"+order+"/shipments/"+shipmentId+"/ship",Map.of()).andExpect(status().isOk());
-        String today=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString();
+        String today=time.local(time.nowInstant()).toLocalDate().toString();
         send("dispatch","/orders/"+order+"/shipments/"+shipmentId+"/deliver",Map.of("deliveryDate",today))
             .andExpect(status().isOk()).andExpect(jsonPath("$.delivered").value(1));
         send("supervisor","/orders/"+order+"/rework",Map.of("quantity",1,"reason","Aligned corner"))
@@ -379,4 +386,9 @@ class ProductCatalogueTest {
             .contentType("application/json").content(json.writeValueAsBytes(
                 Map.of("code", code, "name", label, "components", List.of(component), "operations", List.of(cut, check)))));
     }
+    private void setTimeToSlotStart(long job) {
+        long start = jdbc.queryForObject("SELECT start_epoch FROM assignments WHERE id=?", Long.class, job);
+        org.mockito.Mockito.doReturn(Instant.ofEpochSecond(start)).when(time).nowInstant();
+    }
+
 }

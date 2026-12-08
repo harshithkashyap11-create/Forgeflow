@@ -30,8 +30,8 @@ BEGIN
  IF n<>1 THEN RAISE_APPLICATION_ERROR(-20118,'Legacy plan cuts changed'); END IF;
  SELECT COUNT(*) INTO n FROM stock_movements WHERE stock_id=901 AND plan_id=901 AND action='RESERVE' AND actor='legacy-check';
  IF n<>1 THEN RAISE_APPLICATION_ERROR(-20119,'Legacy stock movement changed'); END IF;
- SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 28;
- IF n<>28 THEN RAISE_APPLICATION_ERROR(-20120,'Unexpected schema history'); END IF;
+ SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 29;
+ IF n<>29 THEN RAISE_APPLICATION_ERROR(-20120,'Unexpected schema history'); END IF;
 END;
 /
 EXIT SUCCESS
