@@ -12,7 +12,7 @@ Starting point: `c6a69cf1aa133ca4bf2681abb42709fed441f0f5` on `main`. Delivery b
 | 6 · Quality states | Quantity ledgers discriminate rework, aggregate status can say rejected. `Fulfilment`, `FulfilmentPanel.jsx` | Distinguish each actionable stage including final rejection through reinspection and partial shipment | Verified on H2, Oracle and Chromium |
 | 7 · Operational timing | Execution clocks and active exclusions exist. `ProductionService`, `FactoryTime` | Enforce early start policy, expose actual times and test overruns and repair | Open; depends on scheduling and controlled fixtures |
 | 8 · Selection explanation | Review captures aggregate models and placement. `OrderSelection`, `OrderSelection.jsx` | Expose inputs, postponement reasons, current version and outcome limits | Verified on H2, Oracle and Chromium |
-| 9 · Order costs | Quotes capture estimates and ledger records actual entries. `OrdersService`, `ExecutiveReport` | Compare compatible bases, preserve rounding and explain report periods | Open; depends on cost policy and shipped quantities |
+| 9 · Order costs | Quotes capture estimates and ledger records actual entries. `OrdersService`, `ExecutiveReport` | Compare compatible bases, preserve rounding and explain report periods | Verified on H2, Oracle and Chromium |
 | 10 · Sandbox replay | Saves assumptions and results. `FactorySandbox`, `Sandbox.jsx` | Replay a complete immutable versioned snapshot after live data changes | Verified on H2, Oracle and Chromium |
 | 11 · Alternatives and evidence | Bounded algorithm fixtures and Sandbox comparisons. `OrderSelection`, `FactorySandbox`, `AcademicBenchmarkTest` | Find feasible alternatives to a failed aggregate winner and independently check outcomes | Verified bounded alternative and algorithm fixtures |
 | 12 · Recovery and workload | Oracle Free Lite verified a logical restore. `database/verification`, `OPERATIONS.md` | Repeat isolated reconciliation and measure representative reads, reports and lock contention | Open; full-distribution recovery depends on tooling |
@@ -32,3 +32,7 @@ Sixteen focused H2 cases passed. These include the existing algorithm reference 
 ## Sandbox replay verification
 
 Ten product and planning cases passed on H2 and the same ten passed on a fresh v28 Oracle Free Lite schema. The replay case changed compatible stock value, labour and machine rates, a production assignment and machine availability after saving. It then compared the complete recomputed report with the saved report and checked operational table counts and the planning version. The v27-to-v28 fixture preserved the original scenario row and left it without a replay snapshot. Chromium reopened a newly saved scenario and displayed a matching replay.
+
+## Order-cost verification
+
+Thirteen focused H2 cases, the Oracle cost comparison witness, the frontend build and the packaged Chromium flow passed. The two-period fixture verifies cumulative rounding, late expense recognition, a reversal and current-record restatement. The browser verified the measured material charge after remnant credit, the captured conversion charges and the allocation to a partially delivered order.

@@ -44,7 +44,8 @@ export default function Executive({ request, auth, Field, Form }) {
         <Field label="Period ends" name="to" type="date" />
       </Form>
       {report && <>
-        <p>{report.from}–{report.to}</p>
+        <p>{report.from}–{report.to} · Calculated {new Date(report.asOf).toLocaleString()}</p>
+        <p>Revenue follows active invoices by issue date. Receivables use current allocations. Order costs use the records available at report time, so late entries and reversals can change earlier periods.</p>
         <dl className="finance-grid">
           <dt>Invoiced revenue</dt><dd>{format(report.revenue)}</dd>
           <dt>Payments received</dt><dd>{format(report.cashReceived)}</dd>

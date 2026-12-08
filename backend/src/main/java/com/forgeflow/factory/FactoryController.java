@@ -32,10 +32,12 @@ class FactoryController {
     private final FactorySandbox sandbox;
     private final ShopFloorReports reports;
     private final ExecutiveReport executive;
+    private final OrderCostComparison costComparison;
 
     FactoryController(FactoryStore store, OrdersService orders, InventoryPlanningService inventory,
-                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement, Fulfilment fulfilment, Billing billing, FactorySandbox sandbox, ShopFloorReports reports, ExecutiveReport executive) {
+                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement, Fulfilment fulfilment, Billing billing, FactorySandbox sandbox, ShopFloorReports reports, ExecutiveReport executive, OrderCostComparison costComparison) {
         this.executive = executive;
+        this.costComparison = costComparison;
         this.reports = reports;
         this.sandbox = sandbox;
         this.billing = billing;
@@ -296,6 +298,11 @@ class FactoryController {
 
     @GetMapping("/orders/{id}/cost")
     Cost cost(Principal principal, @PathVariable long id) { return orders.cost(principal.getName(), id); }
+
+    @GetMapping("/orders/{id}/cost-comparison")
+    OrderCostComparison.Comparison costComparison(Principal principal, @PathVariable long id) {
+        return costComparison.read(principal.getName(), id);
+    }
 
     @GetMapping("/orders/{id}/financial-records")
     List<Map<String,Object>> financialHistory(Principal principal, @PathVariable long id) { return orders.financialHistory(principal.getName(), id); }

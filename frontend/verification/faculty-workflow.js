@@ -193,10 +193,10 @@ async (page) => {
   await text(/INV-BROWSER.*1,750.00 outstanding/);
   const order = panel(/Fictional Frame Buyer/);
   await button(order,"Show cost summary").click();
-  await order.getByText("Recorded material cost",{exact:true}).locator("xpath=following-sibling::dd[1]")
-    .getByText(/361.20/).waitFor();
-  for (const caption of ["Labour from recorded time","Machine from recorded time"])
-    await order.getByText(caption,{exact:true}).locator("xpath=following-sibling::dd[1]").getByText(/₹[0-9,.]*[1-9]/).waitFor();
+  await order.getByRole("row",{name:/^Material /}).getByRole("cell",{name:/361.20/}).waitFor();
+  for (const component of ["Labour","Machine"])
+    await order.getByRole("row",{name:new RegExp("^" + component + " ")}).getByRole("cell").nth(1).getByText(/₹[0-9,.]*[1-9]/).waitFor();
+  await order.getByText(/Allocated to 1 delivered units/).waitFor();
   await go("Sign out");
   await signIn("executive");
 

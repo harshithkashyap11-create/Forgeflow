@@ -2,6 +2,7 @@ package com.forgeflow.factory;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -166,6 +167,11 @@ class OrdersService {
         BigDecimal material = store.jdbc.query("""
             SELECT actual_material_cost FROM routed_batch_orders WHERE order_id=?
             """, (r,n) -> r.getBigDecimal(1),order.id()).stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        boolean missingExpense = store.jdbc.queryForObject("""
+            SELECT COUNT(*) FROM product_quotations q WHERE q.order_id=? AND q.other_cost>0
+            AND q.quote_version=(SELECT MAX(v.quote_version) FROM product_quotations v WHERE v.order_id=q.order_id)
+            AND NOT EXISTS (SELECT 1 FROM order_financial_records f WHERE f.order_id=q.order_id AND f.kind='EXPENSE')
+            """, Integer.class, order.id()) > 0;
         return store.jdbc.queryForObject("""
             SELECT SUM(r.active_seconds), SUM(r.active_seconds*COALESCE(c.labour_rate,600)),
                 SUM(r.active_seconds*COALESCE(c.machine_rate,0)) FROM routed_jobs j
@@ -177,11 +183,16 @@ class OrdersService {
             BigDecimal labour = allocatedCost(r.getBigDecimal(2),1,BigDecimal.ONE);
             BigDecimal machine = allocatedCost(r.getBigDecimal(3),1,BigDecimal.ONE);
             BigDecimal conversion = labour==null ? null : labour.add(machine);
-            BigDecimal direct = conversion==null || material==null ? null : material.add(conversion).add(expenses);
+            BigDecimal direct = conversion==null || material==null || missingExpense || !productionComplete(order)
+                ? null : material.add(conversion).add(expenses);
             BigDecimal contribution = direct==null || !"DISPATCHED".equals(order.status()) ? null : order.sellingPrice().subtract(direct);
             return new Cost(currency,order.sellingPrice(),order.quotedCost(),material,conversion,direct,labour,machine,
                 contribution,active,finished,null,null,null,payments,expenses);
         },order.id());
+    }
+
+    static boolean productionComplete(Order order) {
+        return List.of("PRODUCED", "PASSED", "REJECTED", "DISPATCHED").contains(order.status());
     }
 
     private BigDecimal allocatedCost(BigDecimal rateSeconds, long finishedLength, BigDecimal batchLength) {

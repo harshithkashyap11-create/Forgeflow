@@ -418,7 +418,7 @@ export default function FactoryWorkspace({ auth, request }) {
             }}><Field label="Reason for reversal" name="reason" maxLength="250" /></Form>}
         </li>)}</ul>}
         {auth.canViewFinance && <Action busy={pending} onClick={() => run(async () => {
-          const cost = await request("/factory" + id(order) + "/cost");
+          const cost = await request("/factory" + id(order) + "/cost-comparison");
           setCosts((previous) => ({ ...previous, [order.id]: cost }));
         })}>Show cost summary</Action>}
         {costs[order.id] && <CostSummary cost={costs[order.id]} />}
@@ -704,26 +704,48 @@ function ProductQuoteDetails({ details, amount, sales, canApprove, pending, chan
   </div>;
 }
 
-function CostSummary({ cost }) {
-  const amount = (value) => formatAmount(value, cost.currency);
+function CostSummary({ cost: comparison }) {
+  const { totals: cost, fullOrder, delivered, components, sources } = comparison;
+  const amount = (value) => value == null ? "Pending" : formatAmount(value, cost.currency);
   const mm = (value) => value == null ? "Pending" : `${value} mm`;
-  return <div className="factory-cost" role="status">
+  return <div className="factory-cost">
+    <p>Costs recorded as of {new Date(comparison.asOf).toLocaleString()} · {fullOrder.orderedUnits} ordered
+      {comparison.quoteVersion != null && ` · Quote version ${comparison.quoteVersion}`}</p>
+    <div className="table-responsive">
+      <table className="table">
+        <caption>Estimated and recorded costs for the full order. Variance is recorded cost minus estimate.</caption>
+        <thead><tr><th scope="col">Cost</th><th scope="col">Estimated</th><th scope="col">Recorded</th><th scope="col">Variance</th></tr></thead>
+        <tbody>{components.map((row) => <tr key={row.name}>
+          <th scope="row">{row.name}</th>
+          <td>{row.estimated == null ? "No estimate breakdown" : amount(row.estimated)}</td>
+          <td>{amount(row.recorded)}{row.state === "PARTIAL" && " so far"}</td>
+          <td>{row.variance == null ? "Unavailable" : amount(row.variance)}</td>
+        </tr>)}
+          <tr><th scope="row">Direct cost</th><td>{amount(fullOrder.estimatedDirectCost)}</td>
+            <td>{amount(fullOrder.recordedDirectCost)}</td><td>{amount(fullOrder.variance)}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    {delivered.units > 0 && <p>Allocated to {delivered.units} delivered units · {amount(delivered.estimatedDirectCost)} estimated ·
+      {" "}{amount(delivered.recordedDirectCost)} recorded · {amount(delivered.variance)} variance</p>}
     <dl>
       <dt>Quoted revenue</dt><dd>{amount(cost.quotedRevenue)}</dd>
-      <dt>Estimated order cost</dt><dd>{amount(cost.estimatedOrderCost)}</dd>
       <dt>Payments received</dt><dd>{amount(cost.paymentsReceived)}</dd>
-      <dt>Recorded order expenses</dt><dd>{amount(cost.recordedExpenses)}</dd>
-      <dt>Recorded material cost</dt><dd>{amount(cost.actualMaterialCost)}</dd>
-      <dt>Labour from recorded time</dt><dd>{amount(cost.actualLabourCost)}</dd>
-      <dt>Machine from recorded time</dt><dd>{amount(cost.actualMachineCost)}</dd>
-      <dt>Recorded direct cost including modeled conversion</dt><dd>{amount(cost.actualDirectCost)}</dd>
       <dt>Modeled contribution at dispatch</dt><dd>{amount(cost.modeledContribution)}</dd>
       <dt>Finished length</dt><dd>{mm(cost.finishedLengthMm)}</dd>
       <dt>Allocated planned input</dt><dd>{mm(cost.plannedInputShareMm)}</dd>
       <dt>Actual material used including kerf</dt><dd>{mm(cost.actualMaterialUsedMm)}</dd>
       <dt>Kerf loss</dt><dd>{mm(cost.actualKerfMm)}</dd>
     </dl>
-    <p>Material cost includes kerf and scrap and excludes reusable remnants. Labour and machine charges use rates saved when work started.
-      Contribution includes recorded expenses but excludes overhead and taxes. Payments do not change contribution; this is not statutory operating profit.</p>
+    <details><summary>Recorded cost sources</summary>
+      <ul className="factory-list">
+        {sources.material.map((row) => <li key={`${row.source}-${row.id}`}>{row.source} #{row.id} · {amount(row.charged)} net material</li>)}
+        {sources.runs.map((row) => <li key={`run-${row.id}`}>Assignment #{row.id} · {row.workOrder} · {row.seconds} active seconds
+          {" · "}{row.rateRevision == null ? "Base rates" : `Rate revision #${row.rateRevision}`} · {amount(row.labourRate)} labour and {amount(row.machineRate)} machine per hour</li>)}
+        {sources.expenses.map((row) => <li key={`expense-${row.id}`}>Expense #{row.id} · {row.date} · {amount(row.amount)}
+          {row.reversedId ? ` · Reverses #${row.reversedId}` : ` · ${row.reference}`}</li>)}
+      </ul>
+    </details>
+    <p>Material charges include cutting loss and scrap and credit reusable remnants. Planned expenses with no ledger entry and unfinished production leave the direct-cost variance pending. Contribution excludes factory overhead.</p>
   </div>;
 }
