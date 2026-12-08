@@ -14,8 +14,8 @@ END;
 @demo.sql
 DECLARE n NUMBER;
 BEGIN
- SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 27;
- IF n<>27 THEN RAISE_APPLICATION_ERROR(-20122,'Fresh schema history incomplete'); END IF;
+ SELECT COUNT(*) INTO n FROM forgeflow_schema_history WHERE version_no BETWEEN 1 AND 31;
+ IF n<>31 THEN RAISE_APPLICATION_ERROR(-20122,'Fresh schema history incomplete'); END IF;
  SELECT COUNT(*) INTO n FROM factory_planning_state WHERE factory_id=1;
  IF n<>1 THEN RAISE_APPLICATION_ERROR(-20123,'Factory lock row missing'); END IF;
  SELECT COUNT(*) INTO n FROM employee_accounts WHERE username='manager' AND enabled=1 AND factory_scope=1;

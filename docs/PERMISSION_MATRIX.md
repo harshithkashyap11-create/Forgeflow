@@ -43,3 +43,17 @@ Factory administrators can grant multiple compatible responsibilities to an ordi
 | Dispatch | Reserve accepted stock, release or cancel a reservation and record delivery |
 | Finance | Issue invoices and record or allocate payments. Reversal requires management authority |
 | Executive | Review period results and saved scenarios |
+
+## Faculty API checks
+
+| Boundary | Allowed witness | Denied witness |
+| --- | --- | --- |
+| Factory setup | Factory manager creates an inspection criterion | Cutting supervisor cannot create the criterion |
+| Sales and planning | Sales writes product enquiries and quotes. Factory manager approves and publishes the feasible order review | Sales cannot publish the reviewed plan or assign Cutting work |
+| Procurement and Inventory | Procurement clerk creates a supplier. Inventory receives stock and can read purchase details | Inventory cannot create a supplier. Procurement clerk cannot receive stock. Sales cannot read the procurement workspace |
+| Production | Assigned worker reads instructions and executes routed work. Cutting supervisor can read Cutting instructions | Sales cannot read instructions or start another employee's job. A Cutting supervisor cannot record a Sales employee disruption |
+| Quality and Dispatch | Quality inspector records dispositions. Dispatch reserves accepted units | Dispatch cannot inspect. Quality cannot reserve shipments or read the finance ledger. A shipment identifier is scoped to the order in the URL |
+| Finance and Executive | Finance clerk records and reads an expense. Executive reads the period report | A clerk cannot reverse a transaction. Executive cannot post one. A worker cannot read order cost |
+| Accounts and sessions | Factory manager grants responsibilities to an ordinary account in the matching department | Sales cannot self-grant. The protected manager is ineligible for responsibility changes. Disabling an account rejects cached browser sessions and new Basic authentication |
+
+`FacultyPermissionMatrixTest` checks denied API operations against the planning version, audit and notification rows, account grants and session generation, targeted business tables and relevant record states. `ProductCatalogueTest`, `BrowserSessionTest`, `SpecialistPermissionTest` and the faculty browser replay cover earlier and complementary cases.

@@ -9,16 +9,25 @@ import java.util.List;
 /** Earliest feasible slot on the instant timeline, deterministic by job and resource ID. */
 public final class GreedyScheduler implements SchedulingStrategy {
     private static final long MAX_OPERATIONS=2_000_000;
+    private static final int MAX_RESOURCES = 200;
+    private static final int MAX_BOOKINGS = 5000;
+    private static final int MAX_WINDOW_DAYS = 7;
+
+    public record Limits(long operations, int jobsAndResources, int bookings, int windowDays) {}
+    public static Limits limits() {
+        return new Limits(MAX_OPERATIONS, MAX_RESOURCES, MAX_BOOKINGS, MAX_WINDOW_DAYS);
+    }
+
     private record Reservation(long employee,long machine,Instant start,Instant end) {}
     @Override public Result schedule(Input input) {
         if (input==null || input.start()==null || input.end()==null || input.zone()==null || input.holidays()==null
             || !input.start().isBefore(input.end()) || input.start().getNano()!=0 || input.end().getNano()!=0
-            || input.start().getYear()<1 || input.end().getYear()>9999 || input.jobs().size()>200
-            || input.employees().size()>200 || input.machines().size()>200 || input.bookings().size()>5000)
+            || input.start().getYear()<1 || input.end().getYear()>9999 || input.jobs().size()>MAX_RESOURCES
+            || input.employees().size()>MAX_RESOURCES || input.machines().size()>MAX_RESOURCES || input.bookings().size()>MAX_BOOKINGS)
             throw new IllegalArgumentException("Use a valid whole-second window and at most 200 jobs and resources.");
         var rules=new AvailabilityRules();
         Instant from=rules.resolve(input.start(),input.zone()), until=rules.resolve(input.end(),input.zone());
-        if (!from.isBefore(until) || Duration.between(from,until).compareTo(Duration.ofDays(7))>0)
+        if (!from.isBefore(until) || Duration.between(from,until).compareTo(Duration.ofDays(MAX_WINDOW_DAYS))>0)
             throw new IllegalArgumentException("Use a planning window of at most seven days.");
         var jobs=input.jobs().stream().sorted(Comparator.comparing(Job::workOrder)).toList();
         if (jobs.stream().anyMatch(j->j.durationSeconds()<1 || j.durationSeconds()>86400)

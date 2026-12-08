@@ -156,6 +156,8 @@ class ProductCatalogue {
                 if (waitingFor.merge(successor, -1, Integer::sum) == 0) ready.add(successor);
         }
         if (ordered.size() != steps.size()) throw new IllegalArgumentException("Manufacturing dependencies contain a cycle.");
+        String problem = RoutedOperationDependencies.problem(ordered);
+        if (problem != null) throw new IllegalArgumentException(problem);
         return List.copyOf(ordered);
     }
 

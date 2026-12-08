@@ -11,7 +11,10 @@ async (page) => {
     await go("Sign in");
     await button(page,"Production").waitFor();
   };
-  const date = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const date = "2036-01-07";
+  const fixture = new URL(page.url()).searchParams;
+  const withReplacement = fixture.has("replacement");
+  const withLifecycle = fixture.has("lifecycle");
   await page.getByRole("button",{name:/Open demo as manager/}).click();
   await go("Factory setup");
   await fill(page, {"Factory name":"Apex Aluminium Works",Address:"10 Fictional Lane","Hourly machine rate":"360"});
@@ -69,7 +72,8 @@ async (page) => {
   await go("Add supplier specification");
   await page.getByLabel("Product enquiry or order",{exact:true}).selectOption("1");
   await go("Check compatible stock");
-  await text(/Verified sufficient for this order/);
+  await text("Current compatible stock did not pass the packing check. Suggested replenishment follows.");
+  await text(/AL-30 · 6063 · 30 MM TUBE · 1 × 6000 mm · Verified sufficient/);
   await fill(page,{"Units":"2","Expected delivery date":"2036-01-06"});
   await go("Request purchase");
   await go("Approve purchase");
@@ -81,9 +85,14 @@ async (page) => {
   await fill(page,{"Supplier lot reference":"LOT-BROWSER","Accepted units":"2","Rejected units":"0","Inspection notes":"Matched grade and profile","Stock location":"Rack A"});
   await go("Record inspected delivery");
   await text("Delivery recorded.");
+  await text(/2 of 2 accepted/);
 
   await go("Sign out");
   await signIn("manager");
+  await go("Procurement");
+  await page.getByLabel("Product enquiry or order",{exact:true}).selectOption("1");
+  await go("Check compatible stock");
+  await text("Unreserved compatible stock can satisfy this order.");
   await go("Order selection");
   await page.getByLabel(/Fictional Frame Buyer/).check();
   await page.getByLabel(/Fictional Annex Buyer/).check();
@@ -112,6 +121,22 @@ async (page) => {
   await go("Add inspection criterion");
   await text("Inspection criterion saved.");
 
+  const clockSession = await page.context().browser().newContext();
+  const api = new URL("/api/v1",page.url()).href;
+  const csrf = await (await clockSession.request.get(`${api}/session/csrf`)).json();
+  const clockLogin = await clockSession.request.post(`${api}/session/login`,{
+    headers:{"X-CSRF-TOKEN":csrf.csrfToken},form:{username:"manager",password:"forgeflow-demo"},
+  });
+  if (!clockLogin.ok()) throw new Error("Could not start the demo clock session.");
+  const manager = await (await clockSession.request.get(`${api}/session`)).json();
+  const advanceTo = async (code) => {
+    const workspace = await (await clockSession.request.get(`${api}/factory`)).json();
+    const job = workspace.jobs.find((entry) => entry.workOrder === code && entry.status === "ASSIGNED");
+    const response = await clockSession.request.post(`${api}/demo/clock`, {
+      headers:{"X-CSRF-TOKEN":manager.csrfToken},data:{factoryTime:job.scheduledStart},
+    });
+    if (!response.ok()) throw new Error("Start the packaged demo with --forgeflow.demo.clock-control=true.");
+  };
   await go("Sign out");
   await signIn("worker");
   await go("Production");
@@ -122,12 +147,39 @@ async (page) => {
   const secondCutting = production("RO-1-2", "CUT");
   const assemblyJob = production("RO-1-3", "ASSEMBLE");
   await button(cutting,"Start work").click();
+  await text(/cannot begin before its scheduled start/);
+  await advanceTo("RO-1-1");
+  await button(cutting,"Start work").click();
   await button(cutting,"Show batch material and measurements").click();
-  await fill(cutting,{"Order #1 SIDE quantity":"4","Order #1 SIDE measured length (mm)":"900",
+  await fill(cutting,{"Order #1 SIDE quantity":withReplacement ? "3" : "4","Order #1 SIDE measured length (mm)":"900",
     "Order #2 SIDE quantity":"2","Order #2 SIDE measured length (mm)":"900",
-    "Reusable length (mm)":"582","Scrap length (mm)":"0","Cutting losses (mm)":"18"});
+    "Reusable length (mm)":withReplacement ? "632" : "582","Scrap length (mm)":"0","Cutting losses (mm)":"18"});
+  if (withReplacement) {
+    const disposition = cutting.locator("details").filter({hasText:"Record rejected SIDE for order #1"});
+    await disposition.locator("summary").click();
+    await fill(disposition,{"Rejected quantity":"1","Rejected piece length (mm)":"850","Reason for rejected output":"Measured short"});
+  }
   await button(cutting,"Save bar measurements").click();
   await text("Measured output recorded.");
+  if (withReplacement) {
+    await text(/1 rejected at 850 mm/);
+    await go("Sign out");
+    await signIn("manager");
+    await go("Production");
+    await button(cutting,"Show batch material and measurements").click();
+    await button(cutting,"Review replacement stock").click();
+    await fill(cutting,{"Replacement reason":"Replace the short side"});
+    await button(cutting,"Reserve reviewed replacement stock").click();
+    await text("Replacement stock reserved.");
+    await go("Sign out");
+    await signIn("worker");
+    await go("Production");
+    await button(cutting,"Show batch material and measurements").click();
+    await fill(cutting,{"Order #1 SIDE quantity":"1","Order #1 SIDE measured length (mm)":"900",
+      "Reusable length (mm)":"5097","Scrap length (mm)":"0","Cutting losses (mm)":"3"});
+    await button(cutting,"Save bar measurements").click();
+    await text("Measured output recorded.");
+  }
   await page.waitForTimeout(1100);
   await button(cutting,"Complete work").click();
   await button(assemblyJob,"Start work").click();
@@ -135,11 +187,13 @@ async (page) => {
   await go("Sign out");
   await signIn("supervisor");
   await go("Production");
+  await advanceTo("RO-1-2");
   await button(secondCutting,"Start work").click();
   await button(secondCutting,"Complete work").click();
   await go("Sign out");
   await signIn("worker");
   await go("Production");
+  await advanceTo("RO-1-3");
   await button(assemblyJob,"Start work").click();
   await button(assemblyJob,"Show progress and issues").click();
   await fill(assemblyJob,{"Cumulative completed units":"2"});
@@ -147,6 +201,7 @@ async (page) => {
   await text("Progress recorded.");
   await button(assemblyJob,"Complete work").click();
   await text("Production status updated.");
+  await clockSession.close();
 
   await go("Sign out");
   await signIn("supervisor");
@@ -156,9 +211,11 @@ async (page) => {
     "Defect reason":"Corner fitting","Inspection notes":"One unit passed"});
   await go("Record inspection quantities");
   await text("Inspection recorded.");
+  await text("rework pending");
   await fill(page,{"Reworked units":"1","Rework notes":"Aligned the corner"});
   await go("Record rework completion");
   await text("Rework completed. Units are ready for re-inspection.");
+  await text("ready for reinspection");
   await fill(page,{"Accepted quantity":"1","Rejected quantity":"0","Rework quantity":"0","Inspection notes":"Reworked unit passed"});
   await go("Record inspection quantities");
   await text(/2 accepted · 0 rejected/);
@@ -185,10 +242,33 @@ async (page) => {
   await text(/INV-BROWSER.*1,750.00 outstanding/);
   const order = panel(/Fictional Frame Buyer/);
   await button(order,"Show cost summary").click();
-  await order.getByText("Recorded material cost",{exact:true}).locator("xpath=following-sibling::dd[1]")
-    .getByText(/361.20/).waitFor();
-  for (const caption of ["Labour from recorded time","Machine from recorded time"])
-    await order.getByText(caption,{exact:true}).locator("xpath=following-sibling::dd[1]").getByText(/₹[0-9,.]*[1-9]/).waitFor();
+  await order.getByRole("row",{name:/^Material /}).getByRole("cell",{name:withReplacement ? /446.49/ : /361.20/}).waitFor();
+  for (const component of ["Labour","Machine"])
+    await order.getByRole("row",{name:new RegExp("^" + component + " ")}).getByRole("cell").nth(1).getByText(/₹[0-9,.]*[1-9]/).waitFor();
+  await order.getByText(/Allocated to 1 delivered units/).waitFor();
+  if (withLifecycle) {
+    await button(order,"Show inspection and shipments").click();
+    await fill(order,{"Shipment reference":"SHIP-BROWSER-FINAL","Quantity to reserve":"1"});
+    await button(order,"Reserve shipment").click();
+    await button(order,"Release shipment").click();
+    await fill(order,{"Actual delivery date":date});
+    await button(order,"Confirm delivery").click();
+    await text("Delivery confirmed.");
+    await button(order,"Show invoices and receivables").click();
+    await fill(order,{"Invoice reference":"INV-BROWSER-FINAL","Invoice quantity":"1"});
+    await button(order,"Issue invoice").click();
+    const firstInvoice = order.locator("li").filter({hasText:/^INV-BROWSER · /});
+    const finalInvoice = order.locator("li").filter({hasText:/^INV-BROWSER-FINAL · /});
+    await fill(firstInvoice,{"Payment reference":"PAY-BROWSER-BALANCE","Payment amount":"1750","Payment date":date});
+    await button(firstInvoice,"Record invoice payment").click();
+    await fill(finalInvoice,{"Payment reference":"PAY-BROWSER-FINAL","Payment amount":"2500","Payment date":date});
+    await button(finalInvoice,"Record invoice payment").click();
+    await text(/INV-BROWSER-FINAL.*0.00 outstanding/);
+    await button(order,"Review order impact").click();
+    await fill(order,{"Order closure reason":"Delivered in full and settled"});
+    await button(order,"Close order").click();
+    await text("Order closed.");
+  }
   await go("Sign out");
   await signIn("executive");
 
@@ -199,7 +279,7 @@ async (page) => {
   await text("Operating profit");
   await page.getByText("Order contribution",{exact:true}).locator("xpath=following-sibling::dd[1]").getByText(/₹/).waitFor();
   await page.getByText("Invoiced orders",{exact:true}).click();
-  await text(/Order #1 · 1 units ·.*contribution/);
+  await text(new RegExp("Order #1 · " + (withLifecycle ? "2" : "1") + " units ·.*contribution"));
   await go("Sandbox");
   await page.getByLabel("Include a hypothetical order",{exact:true}).check();
   await fill(page,{"Scenario name":"Second order scenario","Planning start":"2036-01-08T09:00","Planning end":"2036-01-08T18:00",
@@ -209,5 +289,21 @@ async (page) => {
   await text(/Best verified candidate/);
   await page.getByText(/^Candidate 1 · .* · Feasible$/).click();
   await text(/packed stock cost.*estimated direct cost.*estimated contribution/);
-  return { sharedCuttingBar:true, earlyAssemblyBlocked:true, factory:"Apex Aluminium Works", shipment:"SHIP-BROWSER", invoice:"INV-BROWSER", allocated:750, outstanding:1750, scenario:"Second order scenario" };
+  await page.getByRole("button",{name:/Second order scenario · Planning version/}).click();
+  await go("Replay captured inputs");
+  await text("Recomputed results match the saved decision.");
+  if (withLifecycle) {
+    await go("Sign out");
+    await signIn("manager");
+    await go("Orders");
+    await page.getByLabel("Enquiry type").selectOption("cutting");
+    await fill(page,{Customer:"Cancelled before release","Material code":"AL-30","Piece length (mm)":"400","Quantity":"1"});
+    await go("Create enquiry");
+    const cancelled = panel(/Cancelled before release/);
+    await button(cancelled,"Review order impact").click();
+    await fill(cancelled,{"Order cancellation reason":"Customer withdrew before scheduling"});
+    await button(cancelled,"Cancel order").click();
+    await text("Order cancelled and eligible commitments released.");
+  }
+  return { sharedCuttingBar:true, earlyAssemblyBlocked:true, factory:"Apex Aluminium Works", shipment:"SHIP-BROWSER", invoice:"INV-BROWSER", allocated:750, outstanding:withLifecycle ? 0 : 1750, scenario:"Second order scenario" };
 }

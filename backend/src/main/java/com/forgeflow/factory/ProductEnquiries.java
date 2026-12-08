@@ -45,6 +45,7 @@ class ProductEnquiries {
         actor.require(actor.operations("Sales"));
         store.profile.requireOpenForNewWork();
         var product = products.revision(input.productRevision());
+        requireSupportedRoute(product.operations());
         var representative = product.components().getFirst();
         long id = store.nextOrder();
         store.jdbc.update("""
@@ -69,6 +70,7 @@ class ProductEnquiries {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(actor.operations("Sales"));
+        store.requireOpenOrder(id);
         var details = detail(id);
         if (input.validUntil() == null || input.validUntil().isBefore(today()) || input.validUntil().isAfter(details.deliveryDate()))
             throw new IllegalArgumentException("Quote validity must run from today through the requested delivery date.");
@@ -76,6 +78,7 @@ class ProductEnquiries {
         if (prior != null) state(List.of("DRAFT","APPROVED","REJECTED").contains(prior.status()),
             "Accepted, cancelled or confirmed quotations cannot be amended.");
         var product = products.revision(details.productRevision());
+        requireSupportedRoute(product.operations());
         var revision = store.profile.currentRevision();
         var estimate = estimate(product, details.quantity(), revision);
         BigDecimal material = estimate.material(), labour = estimate.labour(), machine = estimate.machine();
@@ -101,8 +104,10 @@ class ProductEnquiries {
         store.lock.lockFactory();
         var actor = store.access.actor(username);
         actor.require(action.equals("approve") ? actor.salesApproval() : actor.operations("Sales"));
+        store.requireOpenOrder(id);
         var quote = one(quotations(id), "Product quotation");
         state(quote.version() == version, "This quotation was superseded. Reload the current version.");
+        if (List.of("approve", "accept").contains(action)) requireSupportedRoute(detail(id).operations());
         String next = switch (action) {
             case "approve" -> {
                 state(quote.status().equals("DRAFT"), "Only the current draft can be approved.");
@@ -149,10 +154,17 @@ class ProductEnquiries {
             requirements, product.operations(), quotations(id), warnings(requirements, product.operations()));
     }
 
+    private void requireSupportedRoute(List<ProductCatalogue.Operation> operations) {
+        String problem = RoutedOperationDependencies.problem(operations);
+        state(problem == null, problem + " Use a corrected product revision.");
+    }
+
     private List<String> warnings(List<Requirement> requirements, List<ProductCatalogue.Operation> steps) {
         Map<String, Long> required = new TreeMap<>();
         for (var part : requirements) required.merge(part.material(), part.quantity() * part.lengthMm(), Long::sum);
         var warnings = new ArrayList<String>();
+        String routeProblem = RoutedOperationDependencies.problem(steps);
+        if (routeProblem != null) warnings.add(routeProblem + " Use a corrected product revision.");
         for (var entry : required.entrySet()) {
             long available = store.available(entry.getKey()).stream().mapToLong(unit -> unit.length()).sum();
             if (available < entry.getValue())

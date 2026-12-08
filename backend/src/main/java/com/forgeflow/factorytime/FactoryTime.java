@@ -10,6 +10,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class FactoryTime {
     private final ZoneId zone;
+    private volatile DemoClock demoClock;
+    private record DemoClock(Instant anchor, long elapsedAnchor) {}
 
     public FactoryTime(@Value("${forgeflow.factory.zone:Asia/Kolkata}") String zone) {
         this.zone = ZoneId.of(zone);
@@ -19,7 +21,19 @@ public class FactoryTime {
         return Timestamp.valueOf(local(nowInstant()).withNano(0));
     }
 
-    public Instant nowInstant() { return Instant.now(); }
+    public Instant nowInstant() {
+        DemoClock clock = demoClock;
+        return clock == null ? Instant.now() : clock.anchor().plusNanos(System.nanoTime() - clock.elapsedAnchor());
+    }
+
+    synchronized Instant advanceDemo(Instant target) {
+        Instant current = nowInstant();
+        if (target.isAfter(current)) {
+            demoClock = new DemoClock(target, System.nanoTime());
+            return target;
+        }
+        return current;
+    }
 
     public String zone() { return zone.getId(); }
     public java.time.ZoneId zoneId() { return zone; }

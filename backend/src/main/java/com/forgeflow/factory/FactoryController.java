@@ -32,10 +32,16 @@ class FactoryController {
     private final FactorySandbox sandbox;
     private final ShopFloorReports reports;
     private final ExecutiveReport executive;
+    private final OrderCostComparison costComparison;
+    private final RoutedReplacements replacements;
+    private final OrderLifecycle lifecycle;
 
     FactoryController(FactoryStore store, OrdersService orders, InventoryPlanningService inventory,
-                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement, Fulfilment fulfilment, Billing billing, FactorySandbox sandbox, ShopFloorReports reports, ExecutiveReport executive) {
+                      ProductionService production, ScheduleProposalService scheduling, RepairProposalService repairs, ProductCatalogue products, ProductEnquiries productEnquiries, OrderSelection orderSelection, Procurement procurement, Fulfilment fulfilment, Billing billing, FactorySandbox sandbox, ShopFloorReports reports, ExecutiveReport executive, OrderCostComparison costComparison, RoutedReplacements replacements, OrderLifecycle lifecycle) {
         this.executive = executive;
+        this.costComparison = costComparison;
+        this.replacements = replacements;
+        this.lifecycle = lifecycle;
         this.reports = reports;
         this.sandbox = sandbox;
         this.billing = billing;
@@ -63,7 +69,9 @@ class FactoryController {
         var productOrderIds = commercial ? new java.util.HashSet<>(
             store.jdbc.queryForList("SELECT order_id FROM product_order_specs", Long.class)) : java.util.Set.<Long>of();
         var plans = planning || management ? store.plans() : List.<PlanView>of();
-        return Map.of("zone", store.zone(), "operatingContext", store.profile.operatingContext(), "orders", orderRows.stream().map(order -> visibleOrder(order, commercial, productOrderIds.contains(order.id()))).toList(),
+        var quality = orderRows.isEmpty() ? Map.<Long, Fulfilment.QualityState>of() : fulfilment.workspaceQuality();
+        return Map.of("zone", store.zone(), "operatingContext", store.profile.operatingContext(), "orders", orderRows.stream()
+                .map(order -> visibleOrder(order, commercial, productOrderIds.contains(order.id()), quality.get(order.id()))).toList(),
             "plans", plans,
             "stock", planning || actor.operations("Inventory") || management ? store.stock().stream()
                 .map(unit -> visibleStock(unit, actor.operations("Inventory") || management)).toList() : List.of(),
@@ -71,23 +79,22 @@ class FactoryController {
                 "SELECT kind,resource_id,reason FROM resource_disruptions ORDER BY kind,resource_id") : List.of());
     }
 
-    private Object visibleOrder(Order order, boolean commercial, boolean productEnquiry) {
+    private Object visibleOrder(Order order, boolean commercial, boolean productEnquiry, Fulfilment.QualityState quality) {
+        var view = new java.util.LinkedHashMap<String, Object>();
+        view.put("id", order.id());
+        view.put("customer", order.customer());
+        view.put("material", order.material());
+        view.put("lengthMm", order.lengthMm());
+        view.put("quantity", order.quantity());
+        view.put("status", quality != null && quality.open() && order.status().equals("REJECTED") ? "PRODUCED" : order.status());
+        if (quality != null) view.put("qualityState", quality);
         if (commercial) {
-            if (!productEnquiry) return order;
-            var view = new java.util.LinkedHashMap<String, Object>();
-            view.put("id", order.id());
-            view.put("customer", order.customer());
-            view.put("material", order.material());
-            view.put("lengthMm", order.lengthMm());
-            view.put("quantity", order.quantity());
-            view.put("status", order.status());
             view.put("sellingPrice", order.sellingPrice());
             view.put("quotedCost", order.quotedCost());
-            view.put("productEnquiry", true);
-            return view;
+            if (productEnquiry) view.put("productEnquiry", true);
+            else view.put("dispatchRef", order.dispatchRef());
         }
-        return Map.of("id", order.id(), "customer", order.customer(), "material", order.material(),
-            "lengthMm", order.lengthMm(), "quantity", order.quantity(), "status", order.status());
+        return view;
     }
 
     private Object visibleStock(Stock stock, boolean costing) {
@@ -163,6 +170,11 @@ class FactoryController {
 
     @GetMapping("/sandbox/{id}")
     FactorySandbox.Scenario scenario(Principal principal,@PathVariable long id) { return sandbox.view(principal.getName(),id); }
+
+    @GetMapping("/sandbox/{id}/replay")
+    FactorySandbox.Replay replayScenario(Principal principal, @PathVariable long id) {
+        return sandbox.replay(principal.getName(), id);
+    }
 
     @PostMapping("/sandbox")
     @ResponseStatus(HttpStatus.CREATED)
@@ -247,6 +259,16 @@ class FactoryController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void orderApprove(Principal principal, @PathVariable long id) { orders.approve(principal.getName(), id); }
 
+    @GetMapping("/orders/{id}/impact")
+    OrderLifecycle.Impact orderImpact(Principal principal, @PathVariable long id) {
+        return lifecycle.preview(principal.getName(),id);
+    }
+
+    @PostMapping("/orders/{id}/lifecycle")
+    OrderLifecycle.Impact orderChange(Principal principal, @PathVariable long id, @RequestBody OrderLifecycle.Change change) {
+        return lifecycle.apply(principal.getName(),id,change);
+    }
+
     @GetMapping("/orders/{id}/fulfilment")
     Fulfilment.Summary fulfilment(Principal principal, @PathVariable long id) {
         return fulfilment.view(principal.getName(), id);
@@ -290,6 +312,11 @@ class FactoryController {
 
     @GetMapping("/orders/{id}/cost")
     Cost cost(Principal principal, @PathVariable long id) { return orders.cost(principal.getName(), id); }
+
+    @GetMapping("/orders/{id}/cost-comparison")
+    OrderCostComparison.Comparison costComparison(Principal principal, @PathVariable long id) {
+        return costComparison.read(principal.getName(), id);
+    }
 
     @GetMapping("/orders/{id}/financial-records")
     List<Map<String,Object>> financialHistory(Principal principal, @PathVariable long id) { return orders.financialHistory(principal.getName(), id); }
@@ -437,6 +464,16 @@ class FactoryController {
     RoutedProduction.Measurement measureJobMaterial(Principal principal, @PathVariable long id, @PathVariable long stockId,
                                                      @RequestBody RoutedProduction.Measurement input) {
         return production.measure(principal.getName(),id,stockId,input);
+    }
+
+    @GetMapping("/routed-batches/{id}/replacement")
+    RoutedReplacements.Review replacementReview(Principal principal, @PathVariable long id) {
+        return replacements.preview(principal.getName(),id);
+    }
+
+    @PostMapping("/routed-batches/{id}/replacement")
+    RoutedReplacements.Plan approveReplacement(Principal principal, @PathVariable long id, @RequestBody RoutedReplacements.Approval input) {
+        return replacements.approve(principal.getName(),id,input);
     }
 
     @GetMapping("/schedules")

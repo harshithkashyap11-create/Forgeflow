@@ -105,6 +105,8 @@ class ProductionService {
                 state("ASSIGNED".equals(job.status()), "Only an assigned job can start.");
                 validateActiveResources(job);
                 if (context != null) routed.requireReady(context, job.workOrder());
+                state(job.timing().scheduledStartAt() != null && now >= job.timing().scheduledStartAt().getEpochSecond(),
+                    "This job cannot begin before its scheduled start. Ask planning to review the slot.");
                 store.jdbc.update("INSERT INTO production_runs (assignment_id,active_epoch,rate_revision) VALUES (?,?,?)", id, now, store.profile.currentRevision());
                 yield "IN_PROGRESS";
             }
@@ -131,24 +133,21 @@ class ProductionService {
         };
         store.jdbc.update("UPDATE assignments SET status=? WHERE id=?", next, id);
         if (context != null && next.equals("COMPLETED")) routed.completed(username, context, job.workOrder());
-        assignmentAudit(job, username, next);
+        String event = switch (action) {
+            case "start" -> "PRODUCTION_START";
+            case "resume" -> "PRODUCTION_RESUME";
+            default -> next;
+        };
+        store.jdbc.update("""
+            INSERT INTO assignment_audit (assignment_id,work_order,actor,action,recorded_at,event_epoch) VALUES (?,?,?,?,?,?)
+            """, id, job.workOrder(), username, event, store.now(), now);
         store.audit(username, "JOB_" + next, "Assignment " + id, job.workOrder());
         store.lock.incrementVersion();
         return store.job(id);
     }
 
     List<Job> jobs(String username) {
-        var actor = store.access.actor(username);
-        return store.jdbc.query("""
-            SELECT a.id,a.work_order,a.employee_id,a.machine_id,a.scheduled_start,a.scheduled_end,a.status,jj.operation_code,w.required_skill
-            FROM assignments a JOIN employees e ON e.id=a.employee_id JOIN work_orders w ON w.code=a.work_order
-            LEFT JOIN routed_jobs jj ON jj.work_order=a.work_order
-            WHERE (EXISTS (SELECT 1 FROM factory_plans p WHERE p.work_order=a.work_order)
-                   OR EXISTS (SELECT 1 FROM routed_jobs j WHERE j.work_order=a.work_order))
-            AND (a.employee_id=? OR ?=1 OR (?=1 AND e.department='Cutting')) ORDER BY a.id DESC
-            """, (r, n) -> new Job(r.getLong(1), r.getString(2), r.getLong(3), r.getLong(4),
-                r.getTimestamp(5).toLocalDateTime(), r.getTimestamp(6).toLocalDateTime(), r.getString(7), r.getString(8), r.getString(9)),
-            actor.employeeId(), actor.manager() ? 1 : 0, actor.cutting() ? 1 : 0);
+        return store.productionJobs(store.access.actor(username));
     }
 
     List<Instruction> instructions(String username, long id) {
@@ -171,7 +170,7 @@ class ProductionService {
     RoutedProduction.MaterialWork materialWork(String user, long id) {
         var job = store.job(id);
         var actor = store.access.actor(user);
-        actor.require(actor.employeeId() == job.employeeId() || actor.manager());
+        actor.require(canMeasure(actor,job));
         var context = routed.context(job.workOrder());
         state(context != null && context.skill().equals("CUTTING"), "This is not a routed cutting job.");
         return routed.materialWork(context);
@@ -182,10 +181,16 @@ class ProductionService {
         store.lock.lockFactory();
         var job = store.job(id);
         var actor = store.access.actor(user);
-        actor.require(actor.employeeId() == job.employeeId());
+        actor.require(canMeasure(actor,job));
         var context = routed.context(job.workOrder());
-        state(context != null && "IN_PROGRESS".equals(job.status()), "Start this cutting job before measuring output.");
-        return routed.recordMeasurement(user,context,stockId,input);
+        state(context != null, "This is not a routed cutting job.");
+        return routed.recordMeasurement(user,context,stockId,input,"IN_PROGRESS".equals(job.status()));
+    }
+
+    private boolean canMeasure(com.forgeflow.auth.FactoryAccess.Actor actor, Job job) {
+        return actor.employeeId()==job.employeeId() || actor.manager() || (actor.cutting() &&
+            store.jdbc.queryForObject("SELECT COUNT(*) FROM employees WHERE id=? AND department='Cutting'",
+                Integer.class,job.employeeId())==1);
     }
 
     private void requireCuttingEmployee(long employeeId) {

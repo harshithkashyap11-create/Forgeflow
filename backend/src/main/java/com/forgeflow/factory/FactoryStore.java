@@ -104,7 +104,7 @@ class FactoryStore {
 
     List<Order> orders() {
         return jdbc.query("""
-            SELECT id, customer, material, length_mm, quantity, status, selling_price, quoted_cost, dispatch_ref
+            SELECT id, customer, material, length_mm, quantity, COALESCE(lifecycle_status,status), selling_price, quoted_cost, dispatch_ref
             FROM factory_orders ORDER BY id DESC
             """, (r, n) -> new Order(r.getLong(1), r.getString(2), r.getString(3), r.getInt(4), r.getInt(5),
                 r.getString(6), r.getBigDecimal(7), r.getBigDecimal(8), r.getString(9)));
@@ -112,10 +112,16 @@ class FactoryStore {
 
     Order order(long id) {
         return one(jdbc.query("""
-            SELECT customer, material, length_mm, quantity, status, selling_price, quoted_cost, dispatch_ref
+            SELECT customer, material, length_mm, quantity, COALESCE(lifecycle_status,status), selling_price, quoted_cost, dispatch_ref
             FROM factory_orders WHERE id=?
             """, (r, n) -> new Order(id, r.getString(1), r.getString(2), r.getInt(3), r.getInt(4),
                 r.getString(5), r.getBigDecimal(6), r.getBigDecimal(7), r.getString(8)), id), "Order");
+    }
+
+    Order requireOpenOrder(long id) {
+        var order = order(id);
+        state(!List.of("CANCELLED","CLOSED").contains(order.status()), "This order is cancelled or closed.");
+        return order;
     }
 
     List<Stock> stock() {
@@ -193,13 +199,54 @@ class FactoryStore {
             List.copyOf(bars.getOrDefault(header.plan().id(),List.of())),header.minimum())).toList();
     }
 
+    private static final String JOB_WITH_TIMING = """
+        SELECT a.id,a.work_order,a.employee_id,a.machine_id,a.scheduled_start,a.scheduled_end,a.status,j.operation_code,w.required_skill,
+            a.start_epoch,a.end_epoch,t.started,t.paused,t.resumed,t.finished
+        FROM assignments a JOIN employees e ON e.id=a.employee_id JOIN work_orders w ON w.code=a.work_order
+        LEFT JOIN routed_jobs j ON j.work_order=a.work_order
+        LEFT JOIN (
+            SELECT assignment_id,MIN(CASE WHEN action='PRODUCTION_START' THEN event_epoch END) AS started,
+                MAX(CASE WHEN action='PAUSED' THEN event_epoch END) AS paused,
+                MAX(CASE WHEN action='PRODUCTION_RESUME' THEN event_epoch END) AS resumed,
+                MAX(CASE WHEN action='COMPLETED' THEN event_epoch END) AS finished
+            FROM assignment_audit WHERE event_epoch IS NOT NULL GROUP BY assignment_id
+        ) t ON t.assignment_id=a.id
+        """;
+
     Job job(long id) {
-        return one(jdbc.query("""
-            SELECT a.id,a.work_order,a.employee_id,a.machine_id,a.scheduled_start,a.scheduled_end,a.status,j.operation_code,w.required_skill
-            FROM assignments a JOIN work_orders w ON w.code=a.work_order
-            LEFT JOIN routed_jobs j ON j.work_order=a.work_order WHERE a.id=?
-            """, (r, n) -> new Job(r.getLong(1), r.getString(2), r.getLong(3), r.getLong(4),
-                r.getTimestamp(5).toLocalDateTime(), r.getTimestamp(6).toLocalDateTime(), r.getString(7), r.getString(8), r.getString(9)), id), "Assignment");
+        var now = nowInstant();
+        return one(jdbc.query(JOB_WITH_TIMING + " WHERE a.id=?", (row, n) -> timedJob(row, now), id), "Assignment");
+    }
+
+    List<Job> productionJobs(FactoryAccess.Actor actor) {
+        var now = nowInstant();
+        return jdbc.query(JOB_WITH_TIMING + """
+            WHERE (EXISTS (SELECT 1 FROM factory_plans p WHERE p.work_order=a.work_order) OR j.work_order IS NOT NULL)
+            AND (a.employee_id=? OR ?=1 OR (?=1 AND e.department='Cutting')) ORDER BY a.id DESC
+            """, (row, n) -> timedJob(row, now), actor.employeeId(), actor.manager() ? 1 : 0, actor.cutting() ? 1 : 0);
+    }
+
+    private Job timedJob(java.sql.ResultSet row, Instant now) throws java.sql.SQLException {
+        String status = row.getString(7);
+        Instant from = eventInstant(row, 10), to = eventInstant(row, 11), finished = eventInstant(row, 15);
+        boolean active = "IN_PROGRESS".equals(status) || "PAUSED".equals(status);
+        boolean overrun = to != null && (finished != null ? finished.isAfter(to) : active && !now.isBefore(to));
+        var timing = new JobTiming(from, to, eventInstant(row, 12), eventInstant(row, 13), eventInstant(row, 14), finished, overrun);
+        return new Job(row.getLong(1), row.getString(2), row.getLong(3), row.getLong(4),
+            row.getObject(5, LocalDateTime.class), row.getObject(6, LocalDateTime.class), status, row.getString(8), row.getString(9), timing);
+    }
+
+    private Instant eventInstant(java.sql.ResultSet row, int column) throws java.sql.SQLException {
+        Long epoch = row.getObject(column, Long.class);
+        return epoch == null ? null : Instant.ofEpochSecond(epoch);
+    }
+
+    void routedStockState(long id, String from, String to) {
+        state(jdbc.update("""
+            UPDATE stock_units SET status=? WHERE id=? AND status=?
+            AND NOT EXISTS (SELECT 1 FROM stock_returns r WHERE r.stock_id=stock_units.id)
+            AND NOT EXISTS (SELECT 1 FROM stock_controls c WHERE c.stock_id=stock_units.id)
+            """, to, id, from) == 1, "Stock #" + id + " is no longer " + from.toLowerCase(java.util.Locale.ROOT) + ".");
     }
 
     static <T> T one(List<T> rows, String label) {

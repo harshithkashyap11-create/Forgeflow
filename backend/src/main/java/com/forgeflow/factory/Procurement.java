@@ -156,6 +156,7 @@ class Procurement {
             throw new IllegalArgumentException("Enter a current or future expected date and 1–50 distinct purchase lines.");
         store.lock.lockFactory();
         authorizeProcurement(username);
+        if (input.sourceOrder()!=null) store.requireOpenOrder(input.sourceOrder());
         List<ProductEnquiries.Requirement> requirements = input.sourceOrder()==null ? List.of() : orders.detail(input.sourceOrder()).components();
         long id = store.jdbc.queryForObject("SELECT COALESCE(MAX(id),0)+1 FROM purchase_orders",Long.class);
         long lineId = store.jdbc.queryForObject("SELECT COALESCE(MAX(id),0)+1 FROM purchase_lines",Long.class);

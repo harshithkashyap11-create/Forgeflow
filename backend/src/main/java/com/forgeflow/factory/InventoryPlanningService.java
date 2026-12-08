@@ -220,7 +220,7 @@ class InventoryPlanningService {
         state("PROPOSED".equals(view.plan().status()), "Only a proposed plan may be approved.");
         state(view.plan().savedVersion() == store.lock.version(), "This proposal is stale. Generate a fresh proposal.");
         for (long order : view.orders()) {
-            state(store.jdbc.update("UPDATE factory_orders SET status='PLANNED' WHERE id=? AND status='APPROVED'", order) == 1,
+            state(store.jdbc.update("UPDATE factory_orders SET status='PLANNED' WHERE id=? AND status='APPROVED' AND lifecycle_status IS NULL", order) == 1,
                 "An order is already planned or is no longer approved.");
         }
         for (var bar : view.bars()) {

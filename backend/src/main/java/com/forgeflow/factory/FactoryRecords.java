@@ -4,6 +4,7 @@ import com.forgeflow.algorithms.StockCutting;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.List;
 
 final class FactoryRecords {
@@ -38,8 +39,14 @@ final class FactoryRecords {
     record Reason(String reason) {}
     record Dispatch(String reference) {}
     record FinancialInput(String kind, BigDecimal amount, LocalDate date, String reference) {}
+    record JobTiming(Instant scheduledStartAt, Instant scheduledEndAt, Instant actualStartedAt, Instant lastPausedAt,
+                     Instant lastResumedAt, Instant actualFinishedAt, boolean overrun) {}
     record Job(long id, String workOrder, long employeeId, long machineId, LocalDateTime scheduledStart,
-               LocalDateTime scheduledEnd, String status, String operation, String skill) {
+               LocalDateTime scheduledEnd, String status, String operation, String skill, JobTiming timing) {
+        Job(long id, String workOrder, long employeeId, long machineId, LocalDateTime scheduledStart,
+            LocalDateTime scheduledEnd, String status, String operation, String skill) {
+            this(id, workOrder, employeeId, machineId, scheduledStart, scheduledEnd, status, operation, skill, null);
+        }
         Job(long id, String workOrder, long employeeId, long machineId, LocalDateTime scheduledStart, LocalDateTime scheduledEnd, String status) {
             this(id, workOrder, employeeId, machineId, scheduledStart, scheduledEnd, status, null, null);
         }

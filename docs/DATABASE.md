@@ -33,10 +33,14 @@ Run SQL*Plus or SQLcl **from the project's database directory** with the applica
 | 25 | Executive reporting indexes and overhead ledger |
 | 26 | Oracle production and fulfilment invariant procedure |
 | 27 | Additional machine capabilities and a compatibility view for legacy machines |
+| 28 | Versioned immutable inputs for newly saved Sandbox scenarios |
+| 29 | Assignment execution event instants with an audit index |
+| 30 | Measured rejected cuts and replacement plans linked to original batch bars |
+| 31 | Terminal order lifecycle state and released routed commitments |
 
 For an empty schema run `@install.sql`. It adds the one factory lock row and records the applied versions in `forgeflow_schema_history`. The optional `@demo.sql` adds known fictional passwords and records. Use it only immediately after a disposable install.
 
-For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 27). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
+For a legacy installation, stop ForgeFlow writers, back up the schema and check that the existing tables match the scripts. If `WORKFORCE_AUDIT` is absent, apply version 2. If `EMPLOYEE_ACCOUNTS` is absent, apply version 3. An existing installation must already have its factory planning row. Run `@upgrade-from-v3.sql` once (it now applies versions 4 through 31). It creates the ledger, adds version 4 structures, and backfills departments, skills and shifts without changing resource IDs, accounts, assignments or commitments. Existing accounts keep their roles. Accounts start without factory authority after the upgrade, so bootstrap a new authorized manager username.
 
 Verify with:
 
@@ -94,3 +98,11 @@ The return ledger is authoritative alongside the stock status: `stock_units.stat
 Every new `POST /api/v1/factory/stock` requires a unique `receiptReference`, independent of the supplier lot in `origin`. API clients must persist the reference and original payload before submission and reuse both on retry. Omitting the reference returns HTTP 400 before stock changes. A changed payload for an existing reference returns HTTP 409. Replaying a matching payload returns the original first stock ID and unit count. The warehouse form keeps a pending submission per signed-in account and browser origin and clears it on acknowledgement. Historical receipts without a reference remain valid stock; there is no safe way to infer their operation identities. Reconcile an unacknowledged historical delivery against the ledger before resubmitting it with a new reference.
 
 See [Oracle integration verification](ORACLE_VERIFICATION.md) for isolated fresh-install and upgrade checks, transaction tests and read-only reconciliation assertions.
+
+For an installed v27 database, stop ForgeFlow writers and back up the schema, then run `@upgrade-from-v27.sql`. The migration creates `factory_scenario_inputs` and leaves historical scenario rows untouched. There is no backfill because their original planning inputs were not recorded. Oracle commits the DDL independently. If the migration stops after the table is created, review the applied DDL and recover using the operator backup before retrying. The disposable upgrade witness is `@verification/check-v27-upgrade.sql` and expects its own v27 schema.
+
+For a v28 schema, run `@upgrade-from-v28.sql` with the application stopped. Historical wall-clock audit rows retain their original values. New production events also capture the epoch instant.
+
+For v29, apply `@upgrade-from-v29.sql` with writers stopped. Earlier measured bars retain their original scrap and output rows. New rejects have their own dispositions. Their measured length contributes to the aggregate scrap used by reconciliation.
+
+For v30, apply `@upgrade-from-v30.sql` with writers stopped. The new lifecycle columns are nullable and preserve the prior order and batch states. Historical orders retain their existing statuses until an authorized transition.

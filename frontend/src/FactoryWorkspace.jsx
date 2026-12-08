@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from "react";
 import ProductCatalogue from "./ProductCatalogue.jsx";
 import OrderSelection from "./OrderSelection.jsx";
 import Procurement from "./Procurement.jsx";
+import OrderLifecycle from "./OrderLifecycle.jsx";
 import FulfilmentPanel from "./FulfilmentPanel.jsx";
 import RoutedMaterial from "./RoutedMaterial.jsx";
 import BillingPanel from "./BillingPanel.jsx";
@@ -200,7 +201,7 @@ export default function FactoryWorkspace({ auth, request }) {
     [sales || canPlan || management || shipping || auth.canViewFinance || auth.canInspect, "Orders"],
     [receiving || canPlan || management, "Stock"],
     [sales || canPlan || management, "Products"],
-    [auth.factoryManager, "Order selection"],
+    [auth.factoryManager || auth.department === "Sales", "Order selection"],
     [auth.canProcure || receiving, "Procurement"],
     [canPlan || management, "Plans"],
     [true, "Production"],
@@ -374,15 +375,17 @@ export default function FactoryWorkspace({ auth, request }) {
         </Form>
       </Panel>}
       {!data.orders.length && <p>No orders recorded.</p>}
-      {data.orders.map((order) => <Panel title={rowTitle(order)} key={order.id}>
-        {order.productEnquiry ? <p>{order.quantity} products</p> :
-          <p>{order.material} · {order.quantity} × {order.lengthMm} mm · <strong>{status(order.status)}</strong>
-          {order.dispatchRef && ` · Dispatch ${order.dispatchRef}`}</p>}
+      {data.orders.map((order) => {
+        const terminal = ["CANCELLED", "CLOSED"].includes(order.status);
+        return <Panel title={rowTitle(order)} key={order.id}>
+        <p>{order.productEnquiry ? `${order.quantity} products` : `${order.material} · ${order.quantity} × ${order.lengthMm} mm`}
+          {" · "}<strong>{status(terminal || order.status === "DISPATCHED" ? order.status : order.qualityState ?? order.status)}</strong>
+          {order.dispatchRef && ` · Dispatch ${order.dispatchRef}`}</p>
         {order.sellingPrice != null && <p>Quote {amount(order.sellingPrice)} · Estimated cost {amount(order.quotedCost)}</p>}
         {order.productEnquiry && <>
           <Action busy={pending} onClick={() => run(() => productDetails(order.id))}>Show product and quotations</Action>
           {productEnquiries[order.id] && <ProductQuoteDetails details={productEnquiries[order.id]} amount={amount}
-            sales={sales} canApprove={auth.canApproveQuote} pending={pending}
+            sales={sales && !terminal} canApprove={auth.canApproveQuote && !terminal} pending={pending}
             changeQuote={(suffix, payload, message) => changeProductQuote(order.id, suffix, payload, message)} />}
         </>}
         {!order.productEnquiry && sales && ["ENQUIRY", "QUOTED"].includes(order.status) && <Form label="Save quotation" busy={pending}
@@ -392,12 +395,12 @@ export default function FactoryWorkspace({ auth, request }) {
         </Form>}
         {!order.productEnquiry && auth.canApproveQuote && order.status === "QUOTED" && <Action busy={pending}
           onClick={() => post(id(order) + "/approve", {}, "Order approved.")}>Approve quotation</Action>}
-        {["PRODUCED", "PASSED", "REJECTED", "DISPATCHED"].includes(order.status) &&
+        {["PRODUCED", "PASSED", "REJECTED", "DISPATCHED", "CLOSED"].includes(order.status) &&
           (auth.canInspect || shipping || sales || auth.canViewFinance) &&
-          <FulfilmentPanel request={request} orderId={order.id} auth={auth} Field={Field} Form={Form} refreshOrders={load} />}
-        {auth.canViewFinance && ["PRODUCED", "PASSED", "REJECTED", "DISPATCHED"].includes(order.status) &&
-          <BillingPanel request={request} orderId={order.id} auth={auth} Field={Field} Form={Form} amount={amount} />}
-        {auth.canRecordFinance && order.sellingPrice != null && <Form label="Record payment or expense" busy={pending}
+          <FulfilmentPanel request={request} orderId={order.id} auth={auth} readOnly={terminal} Field={Field} Form={Form} refreshOrders={load} />}
+        {auth.canViewFinance && ["PRODUCED", "PASSED", "REJECTED", "DISPATCHED", "CLOSED"].includes(order.status) &&
+          <BillingPanel request={request} orderId={order.id} auth={auth} readOnly={terminal} Field={Field} Form={Form} amount={amount} />}
+        {auth.canRecordFinance && !terminal && order.sellingPrice != null && <Form label="Record payment or expense" busy={pending}
           onSave={(v) => post(id(order) + "/financial-records", { ...v, amount: asMoney(v.amount) }, "Financial record saved.")}>
           <Field label="Record type" name="kind" options={[["PAYMENT", "Customer payment"], ["EXPENSE", "Order expense"]]} />
           <Field label={`Amount (${currency})`} name="amount" type="number" min="0.01" step="0.01" />
@@ -411,23 +414,25 @@ export default function FactoryWorkspace({ auth, request }) {
         {financialHistory[order.id] && <ul className="factory-list">{financialHistory[order.id].map((entry) => <li key={entry.ID}>
           #{entry.ID} · {entry.KIND} · {amount(entry.AMOUNT)} · {String(entry.RECORD_DATE).slice(0, 10)}
           {entry.REFERENCE ? ` · ${entry.REFERENCE}` : ` · Reverses #${entry.REVERSED_ID} · ${entry.REASON}`} · {entry.ACTOR}
-          {auth.canReverseFinance && entry.AMOUNT > 0 && !financialHistory[order.id].some((r) => r.REVERSED_ID === entry.ID) &&
+          {auth.canReverseFinance && !terminal && entry.AMOUNT > 0 && !financialHistory[order.id].some((r) => r.REVERSED_ID === entry.ID) &&
             <Form label="Reverse record" busy={pending} onSave={async (v) => {
               const result = await post(id(order) + `/financial-records/${entry.ID}/reverse`, v, "Reversal recorded.");
               if (result) setFinancialHistory((previous) => ({ ...previous, [order.id]: null }));
             }}><Field label="Reason for reversal" name="reason" maxLength="250" /></Form>}
         </li>)}</ul>}
         {auth.canViewFinance && <Action busy={pending} onClick={() => run(async () => {
-          const cost = await request("/factory" + id(order) + "/cost");
+          const cost = await request("/factory" + id(order) + "/cost-comparison");
           setCosts((previous) => ({ ...previous, [order.id]: cost }));
         })}>Show cost summary</Action>}
         {costs[order.id] && <CostSummary cost={costs[order.id]} />}
-      </Panel>)}
+        {auth.factoryManager && <OrderLifecycle request={request} orderId={order.id} Field={Field} Form={Form} amount={amount} refresh={load} />}
+      </Panel>;
+      })}
     </>}
 
     {data && tab === "Products" && <ProductCatalogue request={request} canPublish={auth.factoryManager} products={products} refreshProducts={refreshProducts} />}
 
-    {data && tab === "Order selection" && <OrderSelection request={request}
+    {data && tab === "Order selection" && <OrderSelection request={request} canPublish={auth.factoryManager}
       orders={data.orders.filter((order) => order.productEnquiry && order.status === "QUOTED")} currency={currency} Field={Field} onPublished={load} />}
 
     {data && tab === "Procurement" && <Procurement request={request} auth={auth} Field={Field} Form={Form} currency={currency} />}
@@ -580,7 +585,8 @@ export default function FactoryWorkspace({ auth, request }) {
       {!data.jobs.length && <p>No production jobs in your workspace.</p>}
       {data.jobs.map((job) => <Panel title={`${job.workOrder} · Assignment #${job.id}`} key={job.id}>
         <p>{status(job.status)} · Employee #{job.employeeId} · Machine #{job.machineId} · {job.scheduledStart.replace("T", " ")}
-          {" to "}{job.scheduledEnd.replace("T", " ")}</p>
+          {" to "}{job.scheduledEnd.replace("T", " ")} planned in factory time</p>
+        {job.timing && <JobTiming timing={job.timing} zone={data.zone} />}
         {!["REPLACED", "CANCELLED"].includes(job.status) && <Action busy={pending} onClick={() => run(async () => {
           const rows = await request(`/factory/jobs/${job.id}/instructions`);
           setInstructions((data) => ({ ...data, [job.id]: rows }));
@@ -588,7 +594,7 @@ export default function FactoryWorkspace({ auth, request }) {
         {(job.employeeId === auth.employeeId || auth.factoryManager || (canPlan && job.skill === "CUTTING")) &&
           <ShopFloorReport request={request} auth={auth} job={job} Field={Field} Form={Form} />}
         {job.operation && <p>Routed operation {job.operation} · {job.skill}</p>}
-        {job.operation && job.skill === "CUTTING" && (job.employeeId === auth.employeeId || auth.factoryManager) &&
+        {job.operation && job.skill === "CUTTING" && (job.employeeId === auth.employeeId || canPlan) &&
           <RoutedMaterial request={request} job={job} auth={auth} Field={Field} Form={Form} />}
         {instructions[job.id] && <ul className="factory-list">{instructions[job.id].map((row) =>
           <li key={`${row.stockId}:${row.orderId}`}>
@@ -704,26 +710,63 @@ function ProductQuoteDetails({ details, amount, sales, canApprove, pending, chan
   </div>;
 }
 
-function CostSummary({ cost }) {
-  const amount = (value) => formatAmount(value, cost.currency);
+function JobTiming({ timing, zone }) {
+  const format = new Intl.DateTimeFormat(undefined, {
+    timeZone: zone, year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit",
+  });
+  const recorded = [
+    ["Started", timing.actualStartedAt], ["Last paused", timing.lastPausedAt],
+    ["Last resumed", timing.lastResumedAt], ["Finished", timing.actualFinishedAt],
+  ].filter(([, instant]) => instant);
+  return <>
+    {recorded.length > 0 && <p>{recorded.map(([label, instant]) => `${label} ${format.format(new Date(instant))}`).join(" · ")}</p>}
+    {timing.overrun && <p role="status">{timing.actualFinishedAt ? "Finished after the planned end." :
+      "Active work has overrun its slot. Preview a repair for the affected upcoming assignments."}</p>}
+  </>;
+}
+
+function CostSummary({ cost: comparison }) {
+  const { totals: cost, fullOrder, delivered, components, sources } = comparison;
+  const amount = (value) => value == null ? "Pending" : formatAmount(value, cost.currency);
   const mm = (value) => value == null ? "Pending" : `${value} mm`;
-  return <div className="factory-cost" role="status">
+  return <div className="factory-cost">
+    <p>Costs recorded as of {new Date(comparison.asOf).toLocaleString()} · {fullOrder.orderedUnits} ordered
+      {comparison.quoteVersion != null && ` · Quote version ${comparison.quoteVersion}`}</p>
+    <div className="table-responsive">
+      <table className="table">
+        <caption>Estimated and recorded costs for the full order. Variance is recorded cost minus estimate.</caption>
+        <thead><tr><th scope="col">Cost</th><th scope="col">Estimated</th><th scope="col">Recorded</th><th scope="col">Variance</th></tr></thead>
+        <tbody>{components.map((row) => <tr key={row.name}>
+          <th scope="row">{row.name}</th>
+          <td>{row.estimated == null ? "No estimate breakdown" : amount(row.estimated)}</td>
+          <td>{amount(row.recorded)}{row.state === "PARTIAL" && " so far"}</td>
+          <td>{row.variance == null ? "Unavailable" : amount(row.variance)}</td>
+        </tr>)}
+          <tr><th scope="row">Direct cost</th><td>{amount(fullOrder.estimatedDirectCost)}</td>
+            <td>{amount(fullOrder.recordedDirectCost)}</td><td>{amount(fullOrder.variance)}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    {delivered.units > 0 && <p>Allocated to {delivered.units} delivered units · {amount(delivered.estimatedDirectCost)} estimated ·
+      {" "}{amount(delivered.recordedDirectCost)} recorded · {amount(delivered.variance)} variance</p>}
     <dl>
       <dt>Quoted revenue</dt><dd>{amount(cost.quotedRevenue)}</dd>
-      <dt>Estimated order cost</dt><dd>{amount(cost.estimatedOrderCost)}</dd>
       <dt>Payments received</dt><dd>{amount(cost.paymentsReceived)}</dd>
-      <dt>Recorded order expenses</dt><dd>{amount(cost.recordedExpenses)}</dd>
-      <dt>Recorded material cost</dt><dd>{amount(cost.actualMaterialCost)}</dd>
-      <dt>Labour from recorded time</dt><dd>{amount(cost.actualLabourCost)}</dd>
-      <dt>Machine from recorded time</dt><dd>{amount(cost.actualMachineCost)}</dd>
-      <dt>Recorded direct cost including modeled conversion</dt><dd>{amount(cost.actualDirectCost)}</dd>
       <dt>Modeled contribution at dispatch</dt><dd>{amount(cost.modeledContribution)}</dd>
       <dt>Finished length</dt><dd>{mm(cost.finishedLengthMm)}</dd>
       <dt>Allocated planned input</dt><dd>{mm(cost.plannedInputShareMm)}</dd>
       <dt>Actual material used including kerf</dt><dd>{mm(cost.actualMaterialUsedMm)}</dd>
       <dt>Kerf loss</dt><dd>{mm(cost.actualKerfMm)}</dd>
     </dl>
-    <p>Material cost includes kerf and scrap and excludes reusable remnants. Labour and machine charges use rates saved when work started.
-      Contribution includes recorded expenses but excludes overhead and taxes. Payments do not change contribution; this is not statutory operating profit.</p>
+    <details><summary>Recorded cost sources</summary>
+      <ul className="factory-list">
+        {sources.material.map((row) => <li key={`${row.source}-${row.id}`}>{row.source} #{row.id} · {amount(row.charged)} net material</li>)}
+        {sources.runs.map((row) => <li key={`run-${row.id}`}>Assignment #{row.id} · {row.workOrder} · {row.seconds} active seconds
+          {" · "}{row.rateRevision == null ? "Base rates" : `Rate revision #${row.rateRevision}`} · {amount(row.labourRate)} labour and {amount(row.machineRate)} machine per hour</li>)}
+        {sources.expenses.map((row) => <li key={`expense-${row.id}`}>Expense #{row.id} · {row.date} · {amount(row.amount)}
+          {row.reversedId ? ` · Reverses #${row.reversedId}` : ` · ${row.reference}`}</li>)}
+      </ul>
+    </details>
+    <p>Material charges include cutting loss and scrap and credit reusable remnants. Planned expenses with no ledger entry and unfinished production leave the direct-cost variance pending. Contribution excludes factory overhead.</p>
   </div>;
 }

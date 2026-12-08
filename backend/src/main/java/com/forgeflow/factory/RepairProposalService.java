@@ -84,17 +84,18 @@ class RepairProposalService {
         var affected=new ArrayList<Job>();
         var protectedJobs=new ArrayList<Job>();
         for (var j:rows) {
+            boolean protectedWork = !j.status().equals("ASSIGNED");
             boolean matches=switch (req.kind()) {
                 case "EMPLOYEE" -> j.employeeId()==req.resourceId();
                 case "MACHINE" -> j.machineId()==req.resourceId();
                 case "MATERIAL" -> req.resourceId().equals(orderByWork.get(j.workOrder()));
                 case "DURATION" -> j.id()==req.resourceId();
                 default -> (j.employeeId()==target.employeeId() || j.machineId()==target.machineId()) &&
-                    !j.scheduledStart().isBefore(target.scheduledStart());
+                    (protectedWork || !j.scheduledStart().isBefore(target.scheduledStart()));
             };
-            if (matches && time.instant(j.scheduledStart()).isBefore(until) && time.instant(j.scheduledEnd()).isAfter(from)) {
-                if (j.status().equals("ASSIGNED")) affected.add(j); else protectedJobs.add(j);
-            }
+            if (!matches) continue;
+            if (protectedWork) protectedJobs.add(j);
+            else if (time.instant(j.scheduledStart()).isBefore(until) && time.instant(j.scheduledEnd()).isAfter(from)) affected.add(j);
         }
         Map<String,List<String>> dependencies=new HashMap<>();
         store.jdbc.query("SELECT work_order,predecessor FROM routed_job_dependencies",r->{

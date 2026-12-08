@@ -6,9 +6,10 @@ export default function Sandbox({ request, orders, products, currency, Field }) 
   const [withShift, setWithShift] = useState(false);
   const [records, setRecords] = useState([]);
   const [scenario, setScenario] = useState(null);
+  const [replay, setReplay] = useState(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const fmt = new Intl.NumberFormat("en-IN", { style: "currency", currency });
+  const fmt = new Intl.NumberFormat("en-IN", { style: "currency", currency: scenario?.report.currency ?? currency });
   async function load() { setRecords(await request("/factory/sandbox")); }
   useEffect(() => { load().catch((failure) => setError(failure.message)); }, []);
 
@@ -17,7 +18,21 @@ export default function Sandbox({ request, orders, products, currency, Field }) 
     setError("");
     try {
       setScenario(await callback());
+      setReplay(null);
       await load();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function replaySaved() {
+    setPending(true);
+    setError("");
+    setReplay(null);
+    try {
+      setReplay(await request(`/factory/sandbox/${scenario.id}/replay`));
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -87,6 +102,12 @@ export default function Sandbox({ request, orders, products, currency, Field }) 
     {scenario && <section className="form-panel factory-panel">
       <h2>{scenario.name}</h2>
       <p>Planning version {scenario.planningVersion} · {best == null ? "No candidate verified feasible" : `Best verified candidate ${best + 1}`}</p>
+      {scenario.snapshot ? <>
+        <p>Inputs captured {new Date(scenario.snapshot.capturedAt).toLocaleString()} · Policy {scenario.snapshot.policyVersion}</p>
+        <button type="button" className="btn secondary-btn" disabled={pending} onClick={replaySaved}>Replay captured inputs</button>
+      </> : <p>Historical result · No input snapshot is available for replay.</p>}
+      {replay && <p role="status">{replay.detail}</p>}
+      {replay?.status === "DIFFERENT" && <Candidate title="Replayed baseline" data={replay.recomputed.baseline} fmt={fmt} />}
       <p>{scenario.report.limitations}</p>
       {scenario.report.contributionDifferenceCents != null &&
         <p>Contribution difference from baseline {fmt.format(scenario.report.contributionDifferenceCents / 100)}</p>}

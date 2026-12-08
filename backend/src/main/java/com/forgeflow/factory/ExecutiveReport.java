@@ -1,7 +1,7 @@
 package com.forgeflow.factory;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -15,7 +15,7 @@ import static com.forgeflow.factory.FactoryStore.*;
 class ExecutiveReport {
     record Expense(String reference, LocalDate date, BigDecimal amount, String description) {}
     record OrderLine(long orderId, int unitsInvoiced, BigDecimal revenue, BigDecimal appliedCost, BigDecimal contribution) {}
-    record Report(LocalDate from,LocalDate to,String currency,BigDecimal revenue,BigDecimal cashReceived,BigDecimal receivables,
+    record Report(LocalDate from,LocalDate to,Instant asOf,String currency,BigDecimal revenue,BigDecimal cashReceived,BigDecimal receivables,
                   BigDecimal contribution,BigDecimal overhead,BigDecimal operatingProfit,int unresolvedCostOrders,
                   Map<String,Object> material,Map<String,Object> quality,Map<String,Object> delivery,Map<String,Object> machine,
                   List<OrderLine> orders,List<Map<String,Object>> atRisk,List<Map<String,Object>> expenses) {}
@@ -34,6 +34,7 @@ class ExecutiveReport {
         actor.require(actor.manager() || actor.executive() || actor.financeReverse() || actor.financeView());
         if (from==null || to==null || from.isAfter(to) || ChronoUnit.DAYS.between(from,to)>366 || to.getYear()>9998)
             throw new IllegalArgumentException("Choose a date range of at most 367 days.");
+        Instant asOf = store.nowInstant();
         LocalDate end=to.plusDays(1);
         var starts=from.atStartOfDay();
         var ends=end.atStartOfDay();
@@ -50,10 +51,9 @@ class ExecutiveReport {
             var cost=orders.cost(user,id);
             var actual=cost.actualDirectCost();
             int earlier = ((Number)row.get("PRIOR_UNITS")).intValue();
-            var denominator = BigDecimal.valueOf(store.order(id).quantity());
-            BigDecimal applied=actual==null?null:actual.multiply(BigDecimal.valueOf(earlier + units))
-                .divide(denominator,2,RoundingMode.HALF_UP).subtract(actual.multiply(BigDecimal.valueOf(earlier))
-                .divide(denominator,2,RoundingMode.HALF_UP));
+            int ordered = store.order(id).quantity();
+            BigDecimal applied = actual == null ? null : OrderCostComparison.share(actual, earlier + units, ordered)
+                .subtract(OrderCostComparison.share(actual, earlier, ordered));
             var revenue=(BigDecimal)row.get("REVENUE");
             return new OrderLine(id,units,revenue,applied,applied==null?null:revenue.subtract(applied));
         }).toList();
@@ -103,7 +103,7 @@ class ExecutiveReport {
         var atRisk=store.jdbc.queryForList("""
             SELECT p.order_id, o.customer, p.delivery_date, o.status,
                 o.quantity-COALESCE((SELECT SUM(s.quantity) FROM shipments s WHERE s.order_id=o.id AND s.status='DELIVERED'),0) AS due_units
-            FROM product_order_specs p JOIN factory_orders o ON o.id=p.order_id WHERE p.delivery_date<?
+            FROM product_order_specs p JOIN factory_orders o ON o.id=p.order_id WHERE p.delivery_date<? AND o.lifecycle_status IS NULL
                 AND o.quantity>COALESCE((SELECT SUM(s.quantity) FROM shipments s WHERE s.order_id=o.id AND s.status='DELIVERED'),0)
                 AND EXISTS (SELECT 1 FROM product_quotations q WHERE q.order_id=o.id AND q.status IN ('ACCEPTED','CONFIRMED'))
             ORDER BY p.delivery_date,p.order_id FETCH FIRST 100 ROWS ONLY
@@ -112,7 +112,7 @@ class ExecutiveReport {
             SELECT id,reference,expense_date,amount,description,reversed_id,recorded_by FROM factory_operating_expenses
             WHERE expense_date>=? AND expense_date<? ORDER BY expense_date,id
             """,from,end);
-        return new Report(from,to,store.profile.operatingContext().currency(),revenue,cash,receivables,
+        return new Report(from,to,asOf,store.profile.operatingContext().currency(),revenue,cash,receivables,
             contribution,overhead,contribution==null?null:contribution.subtract(overhead),unknown,material,quality,delivery,machine,
             orderLines,atRisk,expenses);
     }

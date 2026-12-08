@@ -3,10 +3,12 @@
 | Delivered workflow | Remaining scope |
 | --- | --- |
 | Factory setup, permissions and workforce | Resource-specific cost rates, additional operating calendar policy, richer shift coverage and broader role configuration |
-| Product revisions, quotations, finite-stock procurement and routed planning | Controlled cancellation after production publication and a broader purchasing analytics model |
-| Measured shared cutting, schedule repair and work reporting | Alternative resource picker on the manual conflict form, and measured output amendment or replacement flow |
-| Inspection, rework, partial shipment, delivery, invoice and receivables | Wider workflow coverage on the faculty's full role and accessibility matrix |
-| Versioned Sandbox and bounded integrated comparison | Independently replayable historical input snapshots and broader search over feasible combinations |
-| Oracle deployment and academic evidence | Full-distribution backup/restore rehearsal, representative factory workloads and upgrades from each intermediate version as an independent run |
+| Cut-first product revisions, explainable selection, finite-stock procurement and controlled order cancellation | Shared-batch changes and commercial amendments after work starts |
+| Measured cutting, rejected output and replacement stock, actual timing and schedule repair | Corrections to previously reconciled measurements and richer manual resource selection |
+| Quality and rework states, partial fulfilment, captured costs, invoice settlement and closure | Wider role, accessibility and real-operator coverage |
+| Versioned Sandbox replay and bounded order alternatives | Replay inputs are available from v28 onward. Broader resource and sequencing searches remain open |
+| Isolated Oracle installation, upgrades, cross-database logical restoration and synthetic workload evidence | Full-distribution backup and restore rehearsal and live factory workload validation |
+
+Independent v6–v30 entry-point upgrades to v31 passed on Oracle Free Lite, as did the v3 and v5 preservation fixtures. [Oracle verification guide](docs/ORACLE_VERIFICATION.md)
 
 The [faculty acceptance checklist](docs/COMPLETION_CHECKLIST.md) records the verified paths and the remaining detail by requirement.

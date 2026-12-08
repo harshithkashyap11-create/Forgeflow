@@ -1,5 +1,9 @@
 package com.forgeflow.factory;
 
+import com.forgeflow.factorytime.FactoryTime;
+import java.time.Instant;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+
 import com.forgeflow.algorithms.StockCutting;
 import com.forgeflow.assignments.AssignmentRequest;
 import com.forgeflow.assignments.AssignmentService;
@@ -20,6 +24,7 @@ import static com.forgeflow.factory.FactoryRecords.*;
 /** Shared executable verification; each subclass chooses its database and safety guard. */
 abstract class FactoryTransactionVerification {
     @Autowired JdbcTemplate jdbc;
+    @MockitoSpyBean FactoryTime time;
     @Autowired OrdersService orders;
     @Autowired InventoryPlanningService inventory;
     @Autowired ProductionService production;
@@ -136,6 +141,7 @@ abstract class FactoryTransactionVerification {
         long paymentId = orders.financialRecord("manager",id,payment).get("id");
         assertThatThrownBy(() -> orders.financialRecord("manager",id,payment)).isInstanceOf(ResponseStatusException.class);
         orders.financialRecord("manager",id,new FinancialInput("EXPENSE",new BigDecimal("150.00"),LocalDate.of(2038,1,12),"EXP-"+tag));
+        org.mockito.Mockito.doReturn(time.instant(start)).when(time).nowInstant();
         production.transition("worker",job,"start"); production.transition("worker",job,"complete");
         orders.inspect("manager",id,new Inspection(2,"Verification")); orders.dispatch("manager",id,new Dispatch("SHIP-"+tag));
         var cost=orders.cost("manager",id);

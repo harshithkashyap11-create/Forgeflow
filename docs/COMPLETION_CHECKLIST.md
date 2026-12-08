@@ -7,23 +7,23 @@ This checklist maps faculty specification sections 3–61 and examiner Sections 
 | M01 | Partial | Profile, readiness, hold, effective revisions, factory rates, remnant and approval thresholds, shifts, holidays and breaks. Resource-specific rates and operating calendar policy remain open. |
 | M02 | Partial | BCrypt, expiring revocable browser sessions, audited responsibilities, department and resource checks, Finance and Quality workspaces. A configurable permission catalogue and full role matrix verification remain open. |
 | M03 | Partial | Multiple employee and machine capabilities, leave, workload and work history with commitment checks. Richer shift coverage profiles remain open. |
-| M04 | Verified path | Versioned immutable BOM, components and acyclic route, revision-bound product order and dependent routed jobs. Product lifecycle tests run on H2 and Oracle. |
-| M05 | Partial | Calculated quote revisions, approval, customer acceptance, selected confirmation and routed progression. Controlled post-publication cancellation and explicit order closure remain open. |
-| M06 | Verified path | Durable review, DP against independent exhaustive reference, sequential comparison, finite stock, existing commitments, deadlines and resource feasibility. Assessment uses a seven-day window. |
-| M07 | Verified path | Suppliers, specs, linked requirements, approved purchases, inspected partial receipts and whole original stock returns. Historical buying metrics are limited. |
+| M04 | Verified path | Versioned immutable BOM and cut-first route, revision-bound product order and shared batch dependencies. Product lifecycle tests run on H2 and Oracle. |
+| M05 | Verified path | Quote revisions, selected confirmation, eligible unstarted cancellation and closure after full delivery and settlement. Shared or started commitments require separate resolution. |
+| M06 | Verified path | Durable review, DP against an independent exhaustive reference, bounded alternatives, finite stock, existing commitments, deadlines, stale-review feedback and resource feasibility. Assessment uses a seven-day window. |
+| M07 | Verified path | Suppliers, compatible requirements, approved purchases, inspected receipts and whole original stock returns. Chromium verifies the shortage before receipt and stock sufficiency afterwards. Historical buying metrics are limited. |
 | M08 | Verified path | Individual stock, source lineage, availability filters, stock control, movement history and retry-safe receipts. Browser reload and independent Oracle races passed. |
 | M09 | Verified path | Finite compatible cross-order cutting, kerf, exact small feasibility fallback and independent solution validation. The two-bar witness passes. |
-| M10 | Partial | Configured captured threshold, measured length conservation, scrap and loss, residual value and remnant origin. Replacing measured nonconforming pieces is open. |
+| M10 | Verified path | Captured remnant threshold, measured length and value reconciliation, audited rejected cuts and version-checked replacement stock. |
 | M11 | Verified path | Routed dependencies, capacity and readiness, deadline checks and durable assigned-slot previews. The UI shows a time-labelled list of slots. |
 | M12 | Partial | Planning lock, overlap rejection, next same-pair slot, repair with qualified resources, protected work and audit. A manual alternate-pair picker remains open. |
-| M13 | Verified path | Workers' own jobs, instant clocks, measured output, cumulative progress with operation identity, issues and review. DST, rollback and replay are independently exercised. |
+| M13 | Verified path | Workers’ assignments, scheduled and actual instants, early-start and overrun protection, measured output, progress, issues and review. DST and active exclusivity have H2 and Oracle witnesses. |
 | M14 | Verified path | Employee, machine, material and duration disruptions, downstream repair, protected work, durable comparisons and atomic publication. |
-| M15 | Verified path | Quality criteria and retained accepted, rejected and rework dispositions, reasons and reinspection. |
+| M15 | Verified path | Quality criteria, pending rework, reinspection readiness, partial acceptance and terminal disposition with accepted-only shipping. |
 | M16 | Verified path | Accepted-only shipment reservations, partial shipment, cancellation and separate delivery. Independent Oracle concurrency checks keep accepted stock conserved. |
-| M17 | Verified path | Partial invoices and items, payment and allocation reversals, actual historical labour and machine rates, material costs, receivables and period profit. See [costing policy](PROFITABILITY_MODEL.md). |
+| M17 | Verified path | Partial invoices, payment and allocation reversals, planned versus recorded cost, historical rates, receivables and period contribution. See [costing policy](PROFITABILITY_MODEL.md). |
 | M18 | Partial | Quote and purchase approval rules, versioned decisions and persistent deduplicated role-routed notifications with unread state. A generalized configurable approval and event-routing system remains open. |
 | M19 | Partial | Executive period metrics with order-level breakdown, receivables and risks. Cross-period cost recognition uses the current available costs; utilisation uses booked duration for completed jobs as denominator. |
-| M20 | Partial | Durable Sandbox assumptions and results, hypothetical orders, costs, shifts, equipment and remnant policies, and verified live-data isolation. Historical scenarios cannot be recomputed independently from saved live inputs. |
+| M20 | Verified path | Versioned input snapshots replay saved Sandbox decisions after live changes. Pre-v28 scenarios remain viewable without replay. |
 | Integrated planning | Partial | Bounded alternative order sets reuse the live feasibility, packing, scheduling and cost assumptions. Sandbox ranks verified candidates using their packed stock cost and captured conversion and other cost assumptions. More alternative resource and sequence combinations remain open. |
 
 ## Examiner findings
@@ -34,20 +34,20 @@ This checklist maps faculty specification sections 3–61 and examiner Sections 
 | FF-AUDIT-002 | Verified | H2 rollback and 600 elapsed seconds through both DST transitions. Oracle v9 conversion preserves active instant and previous duration. |
 | FF-AUDIT-003 | Verified path | Routed quotation, procurement, measured production, rework, delivery and invoice are connected. See [demo](DEMO.md). |
 | FF-AUDIT-004 | Verified | Both finite greedy modes recover the two-bar witness. Output separates proof, unsupported size and search limits. |
-| FF-AUDIT-005 | Partial | Oracle fresh v27, every upgrade entry point, historical fixtures, 12 opt-in tests and logical fixture recovery passed. Full Data Pump backup and restore on a different Oracle distribution remain open. |
+| FF-AUDIT-005 | Partial | Current v31 fresh and upgrade witnesses, independent transaction checks and cross-database fixture restore passed. Full Data Pump remains an external verification gate. |
 | FF-AUDIT-006 | Verified path | Measurement, quantity/value reconciliation and conversion cost covered by lifecycle and SQL assertions. |
 | FF-AUDIT-007 | Verified | Accepted-only concurrent partial shipments, rework, cancellation and delivery. |
 | FF-AUDIT-008 | Verified path | Invoice and payment balances, rounding and period definitions. Production, delivery and payment states remain independent. |
-| FF-AUDIT-009 | Partial | Revocation, session limits and specialist boundaries have direct API tests. Wider faculty-specific role combinations need coverage. |
-| FF-AUDIT-010 | Partial | Stock query index measured, cutting history reads batched, algorithms and contention measured. Larger production-shaped workspace workloads and end-to-end read latency remain open. |
+| FF-AUDIT-009 | Partial | Revocation, self-grant denial, specialist and department boundaries, record ownership and mutation side effects have focused API tests. Broader combinations remain open. |
+| FF-AUDIT-010 | Partial | Synthetic authenticated workspace reads, two-month report reads and planning lock contention measured. Live factory and network measurements remain open. |
 | FF-AUDIT-011 | Verified path | JDK and Node setup, Oracle migration, demo seed, versioning, health and recovery commands documented and exercised. |
-| FF-AUDIT-012 | Partial | Deadlines, dependency impact, Sandbox and aggregate KPIs connected. Independent historical replay remains open. |
+| FF-AUDIT-012 | Verified path | Deadlines and dependency evidence, saved Sandbox replay and scoped executive period figures. |
 | FF-AUDIT-013 | Partial | Persisted events and approval routing cover current implemented workflows. General rules and broader notification coverage remain open. |
 | FF-AUDIT-014 | Verified | Algorithm scope, proven optimum, actual pruning, capped searches and reproducible comparisons documented. |
 | FF-AUDIT-015 | Partial | Fictional browser roles and the packaged demo entry point exercised. Comprehensive responsive, keyboard and assistive-technology coverage remains open. |
 | FF-AUDIT-016 | Partial | ER, operations, API, cost, benchmark, test and syllabus guides tracked. Real operating data and independent production recovery remain open. |
 
-## Final checks
+## Historical baseline checks at c6a69cf
 
 | Check | Observed result |
 | --- | --- |
@@ -57,6 +57,8 @@ This checklist maps faculty specification sections 3–61 and examiner Sections 
 | Chromium | Routed workflow passed. Two orders share one bar, a logged machine outage is repaired, the downstream dependency is enforced, and the partial invoice leaves ₹1,750 outstanding |
 | Oracle DDL and recovery | Fresh v27, all supported upgrade entry points, separate logical restore of 72 tables and 312 rows, and SQL reconciliation |
 | Academic evidence | Both ER diagrams parse, and algorithm, concurrency and indexed Oracle query fixtures were executed |
+
+See the [checkpoint record](CHECKPOINTS.md) for results executed during subsequent milestones.
 
 ## Cross-cutting evidence
 
