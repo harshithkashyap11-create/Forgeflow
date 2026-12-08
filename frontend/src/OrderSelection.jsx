@@ -71,6 +71,9 @@ export default function OrderSelection({ request, orders, currency, Field, onPub
       <p>Planning version {review.planningVersion} · {review.assessment.feasible ? "Feasible in assessed window" : "Unable to verify a feasible selection"}</p>
       <p>Single-capacity model optimum {fmt.format(review.assessment.knapsack.contributionCents / 100)} ·
         Sequential baseline {fmt.format(review.assessment.sequential.contributionCents / 100)}</p>
+      {review.assessment.economics && <p>Proposed stock cost {fmt.format(review.assessment.economics.materialCost)} ·
+        {" "}Estimated direct cost {fmt.format(review.assessment.economics.directCost)} ·
+        {" "}Estimated contribution {fmt.format(review.assessment.economics.contribution)}</p>}
       <ul className="factory-list">{review.assessment.candidates.map((row) => <li key={row.orderId}>
         #{row.orderId} · {row.recommendation.toLowerCase()} · {row.minutes} min · {fmt.format(row.expectedContribution)} contribution{row.estimatedCost != null && ` · ${fmt.format(row.estimatedCost)} cost`} · {row.reason}
       </li>)}</ul>

@@ -76,9 +76,9 @@ class FactorySandbox {
         alternatives.add(new Alternative("Sequential",limit,selection.assess(input.baseline(),overrides,true)));
         Integer best = java.util.stream.IntStream.range(0,alternatives.size()).boxed()
             .filter(i->alternatives.get(i).assessment().feasible())
-            .max(Comparator.comparingLong(i -> alternatives.get(i).assessment().knapsack().contributionCents())).orElse(null);
-        Long difference = best!=null && original.feasible() ? alternatives.get(best).assessment().knapsack().contributionCents() -
-            original.knapsack().contributionCents() : null;
+            .max(Comparator.comparing(i -> alternatives.get(i).assessment().economics().contribution())).orElse(null);
+        Long difference = best!=null && original.feasible() ? alternatives.get(best).assessment().economics().contribution()
+            .subtract(original.economics().contribution()).movePointRight(2).longValueExact() : null;
         var report = new Report(input,original,List.copyOf(alternatives),best,difference,
             best==null ? "NO_VERIFIED_FEASIBLE_CANDIDATE" : "BEST_VERIFIED_FEASIBLE_CANDIDATE",
             "Search covers up to four minutes budgets and one sequential candidate. Resource placement is greedy and packing may hit a search bound. Additional shift repeats within this window. No global optimum is established.");

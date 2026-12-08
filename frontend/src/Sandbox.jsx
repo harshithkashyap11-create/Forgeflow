@@ -99,10 +99,12 @@ export default function Sandbox({ request, orders, products, currency, Field }) 
 }
 
 function Candidate({title,data,fmt}) {
-  const totalCost = data.candidates.filter((item) => data.knapsack.orderIds.includes(item.orderId))
-    .reduce((sum, item) => sum + (item.estimatedCost ?? 0), 0);
   return <details><summary>{title} · {data.feasible ? "Feasible" : "Unverified"}</summary>
-    <p>{fmt.format(totalCost)} estimated cost · {fmt.format(data.knapsack.contributionCents/100)} estimated contribution · {data.packing.length} stock units · {data.schedule.length} placed operations</p>
+    {data.economics && <p>{fmt.format(data.economics.materialCost)} packed stock cost ·
+      {" "}{fmt.format(data.economics.directCost)} estimated direct cost ·
+      {" "}{fmt.format(data.economics.contribution)} estimated contribution</p>}
+    <p>{fmt.format(data.knapsack.contributionCents/100)} contribution in the minutes model ·
+      {" "}{data.packing.length} stock units · {data.schedule.length} placed operations</p>
     <ul className="factory-list">{data.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
     <ul className="factory-list">{data.schedule.map((slot) => <li key={slot.workOrder}>
       {slot.workOrder} · Employee #{slot.employeeId} · Machine #{slot.machineId} · {slot.start} to {slot.end}

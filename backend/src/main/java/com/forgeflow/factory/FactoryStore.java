@@ -117,12 +117,19 @@ class FactoryStore {
             """, (r, n) -> new StockCutting.Unit(r.getLong(1), r.getInt(2), r.getObject(3) != null), material);
     }
 
+    record PricedStock(StockCutting.Unit unit, BigDecimal cost) {}
+
     List<StockCutting.Unit> available(String material, String grade, String profile) {
+        return pricedStock(material, grade, profile).stream().map(PricedStock::unit).toList();
+    }
+
+    List<PricedStock> pricedStock(String material, String grade, String profile) {
         return jdbc.query("""
-            SELECT id,length_mm,parent_id FROM stock_units s WHERE material=? AND grade=? AND profile=?
+            SELECT id,length_mm,parent_id,cost FROM stock_units s WHERE material=? AND grade=? AND profile=?
             AND status='AVAILABLE' AND NOT EXISTS (SELECT 1 FROM stock_returns r WHERE r.stock_id=s.id)
             AND NOT EXISTS (SELECT 1 FROM stock_controls c WHERE c.stock_id=s.id) ORDER BY id
-            """, (r, n) -> new StockCutting.Unit(r.getLong(1), r.getInt(2), r.getObject(3) != null), material, grade, profile);
+            """, (r, n) -> new PricedStock(new StockCutting.Unit(r.getLong(1), r.getInt(2), r.getObject(3) != null),
+                r.getBigDecimal(4)), material, grade, profile);
     }
 
     PlanHeader header(long id) {

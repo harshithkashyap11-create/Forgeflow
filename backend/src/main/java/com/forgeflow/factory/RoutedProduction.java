@@ -21,6 +21,9 @@ class RoutedProduction {
     record Context(long batch, long order, String operation, String skill) {}
     private record Source(int length, BigDecimal cost, String material, String lot, String grade, String profile, String location) {}
 
+    private static final java.util.Comparator<Cut> CUT_ORDER = java.util.Comparator.comparingLong(Cut::orderId)
+        .thenComparing(Cut::component);
+
     private final FactoryStore store;
     private final AssignmentService assignments;
     private final ProductEnquiries orders;
@@ -133,10 +136,9 @@ class RoutedProduction {
         if (input == null || input.outputs()==null || input.reusableMm()<0 || input.scrapMm()<0 || input.lossMm()<0)
             throw new IllegalArgumentException("Enter nonnegative measured material lengths and all output pieces.");
         var expected = cuts(context.batch(),stockId,false);
-        var comparator = java.util.Comparator.comparingLong(Cut::orderId).thenComparing(Cut::component);
         if (input.outputs().stream().anyMatch(cut -> cut==null || cut.component()==null))
             throw new IllegalArgumentException("Identify each measured output by order and component.");
-        var outputs = input.outputs().stream().sorted(comparator).toList();
+        var outputs = input.outputs().stream().sorted(CUT_ORDER).toList();
         state(!expected.isEmpty() && expected.equals(outputs),
             "Accepted measured output must match the required component lengths and quantities.");
         var recorded = measurement(context.batch(),stockId);
@@ -223,6 +225,9 @@ class RoutedProduction {
                 SELECT length_mm,cost,material,origin_ref,grade,profile,location FROM stock_units WHERE id=?
                 """, (r, n) -> new Source(r.getInt(1), r.getBigDecimal(2), r.getString(3), r.getString(4),
                 r.getString(5), r.getString(6), r.getString(7)), stockId), "Reserved stock");
+            long finished = measured.outputs().stream().mapToLong(cut -> (long) cut.length() * cut.quantity()).sum();
+            state(finished + tail + measured.scrapMm() + measured.lossMm() == source.length(),
+                "Routed cutting measurements do not conserve input length.");
             boolean reusable = tail > 0;
             BigDecimal tailValue = share(source.cost(), tail, source.length());
             stockState(stockId, "RESERVED", "CONSUMED");
@@ -239,18 +244,7 @@ class RoutedProduction {
                 store.jdbc.update("UPDATE routed_batch_bars SET scrap_mm=?,scrap_value=? WHERE batch_id=? AND stock_id=?",
                     measured.scrapMm(), share(source.cost(),measured.scrapMm(),source.length()), batch, stockId);
             }
-            var cuts = measured.outputs();
-            long used = cuts.stream().mapToLong(cut -> (long)cut.length()*cut.quantity()).sum(), cumulative = 0;
-            state(used + tail + measured.scrapMm() + measured.lossMm() == source.length(),"Routed cutting measurements do not conserve input length.");
-            BigDecimal alreadyAllocated = BigDecimal.ZERO;
-            BigDecimal consumedCost = reusable ? source.cost().subtract(tailValue) : source.cost();
-            for (var cut : cuts) {
-                cumulative += cut.length() * (long) cut.quantity();
-                BigDecimal cumulativeCost = share(consumedCost, cumulative, used);
-                costByOrder.merge(cut.orderId(), cumulativeCost.subtract(alreadyAllocated), BigDecimal::add);
-                alreadyAllocated = cumulativeCost;
-            }
-            state(cumulative == used, "Routed cutting pieces and kerf do not conserve input length.");
+            allocateMaterial(source.cost(), source.length(), tail, measured.outputs(), costByOrder);
         }
         costByOrder.forEach((order, cost) -> store.jdbc.update(
             "UPDATE routed_batch_orders SET actual_material_cost=? WHERE batch_id=? AND order_id=?", cost, batch, order));
@@ -266,7 +260,21 @@ class RoutedProduction {
             """, to, id, from) == 1, "Stock #" + id + " is no longer " + from.toLowerCase(java.util.Locale.ROOT) + ".");
     }
 
-    private BigDecimal share(BigDecimal value, long numerator, long denominator) {
+    static void allocateMaterial(BigDecimal sourceCost, int sourceLength, int reusableLength,
+                                 List<Cut> cuts, java.util.Map<Long, BigDecimal> costByOrder) {
+        long finished = cuts.stream().mapToLong(cut -> (long) cut.length() * cut.quantity()).sum();
+        BigDecimal consumedCost = sourceCost.subtract(share(sourceCost, reusableLength, sourceLength));
+        long cumulative = 0;
+        BigDecimal allocated = BigDecimal.ZERO;
+        for (var cut : cuts.stream().sorted(CUT_ORDER).toList()) {
+            cumulative += (long) cut.length() * cut.quantity();
+            BigDecimal throughCut = share(consumedCost, cumulative, finished);
+            costByOrder.merge(cut.orderId(), throughCut.subtract(allocated), BigDecimal::add);
+            allocated = throughCut;
+        }
+    }
+
+    private static BigDecimal share(BigDecimal value, long numerator, long denominator) {
         return value.multiply(BigDecimal.valueOf(numerator)).divide(BigDecimal.valueOf(denominator), 2, RoundingMode.HALF_UP);
     }
 }

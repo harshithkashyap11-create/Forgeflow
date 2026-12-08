@@ -7,6 +7,7 @@ import com.forgeflow.algorithms.StockCutting;
 import com.forgeflow.factorytime.FactoryCalendar;
 import com.forgeflow.factorytime.FactoryTime;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -31,8 +32,10 @@ class OrderSelection {
     }
     record Shift(long employeeId, LocalTime start, LocalTime end) {}
     record Candidate(long orderId, Integer quoteVersion, int minutes, BigDecimal expectedContribution, String recommendation, String reason, BigDecimal estimatedCost, BigDecimal price) {}
+    record Economics(BigDecimal revenue, BigDecimal materialCost, BigDecimal directCost, BigDecimal contribution) {}
     record Assessment(Request input, List<Candidate> candidates, OrderKnapsack.Result knapsack, OrderKnapsack.Result sequential,
-                      boolean feasible, List<String> issues, List<SchedulingStrategy.Placement> schedule, List<RoutedProduction.PackedBar> packing) {}
+                      boolean feasible, List<String> issues, List<SchedulingStrategy.Placement> schedule,
+                      List<RoutedProduction.PackedBar> packing, Economics economics) {}
     record Review(long id, long planningVersion, String policy, String author, String approver, Assessment assessment) {}
     record Summary(long id, long planningVersion, String author, String approver) {}
     private record Material(String code, String grade, String profile) {}
@@ -126,7 +129,7 @@ class OrderSelection {
             var price = quote == null ? BigDecimal.ZERO : quote.price();
             var estimated = quote == null ? BigDecimal.ZERO : quote.totalCost()
                 .add(quote.materialCost().multiply(overrides.materialMultiplier().subtract(BigDecimal.ONE)))
-                .setScale(2, java.math.RoundingMode.HALF_UP);
+                .setScale(2, RoundingMode.HALF_UP);
             var amount = price.subtract(estimated);
             Integer quoteVersion = quote == null ? null : quote.version();
             if (quote == null || !quote.status().equals("ACCEPTED") || quote.validUntil().isBefore(currentDate)) {
@@ -145,12 +148,13 @@ class OrderSelection {
         var issues = new ArrayList<String>();
         var placements = new ArrayList<SchedulingStrategy.Placement>();
         var packing = new ArrayList<RoutedProduction.PackedBar>();
+        Map<Long, BigDecimal> materialCost = new HashMap<>();
         if (!chosen.isEmpty()) {
             var committed = store.jdbc.queryForList("SELECT q.order_id FROM product_quotations q WHERE q.status='CONFIRMED' AND NOT EXISTS (SELECT 1 FROM routed_batch_orders r WHERE r.order_id=q.order_id) ORDER BY q.order_id", Long.class);
             var requirements = new ArrayList<ProductEnquiries.Detail>();
             for (Long id : committed) requirements.add(orders.detail(id));
             requirements.addAll(chosen);
-            checkMaterials(input.kerfMm(), requirements, issues, packing, overrides.allowRemnants());
+            checkMaterials(input.kerfMm(), requirements, issues, packing, materialCost, overrides.allowRemnants());
             checkSchedule(input, requirements, issues, placements, overrides);
         }
         boolean feasible = !chosen.isEmpty() && issues.isEmpty();
@@ -163,7 +167,22 @@ class OrderSelection {
             return new Candidate(candidate.orderId(), candidate.quoteVersion(), candidate.minutes(),
                 candidate.expectedContribution(), recommendation, reason, candidate.estimatedCost(), candidate.price());
         }).toList();
-        return new Assessment(input, recommendations, result, baseline, feasible, List.copyOf(issues), List.copyOf(placements), List.copyOf(packing));
+        var economics = feasible ? valuePlacement(chosen, materialCost, overrides.materialMultiplier()) : null;
+        return new Assessment(input, recommendations, result, baseline, feasible, List.copyOf(issues), List.copyOf(placements),
+            List.copyOf(packing), economics);
+    }
+
+    private Economics valuePlacement(List<ProductEnquiries.Detail> orders, Map<Long, BigDecimal> materialByOrder,
+                                     BigDecimal materialMultiplier) {
+        BigDecimal material = BigDecimal.ZERO, quotedOtherCosts = BigDecimal.ZERO, revenue = BigDecimal.ZERO;
+        for (var order : orders) {
+            var quote = order.quotations().getFirst();
+            material = material.add(materialByOrder.get(order.id()).multiply(materialMultiplier).setScale(2, RoundingMode.HALF_UP));
+            quotedOtherCosts = quotedOtherCosts.add(quote.totalCost().subtract(quote.materialCost()));
+            revenue = revenue.add(quote.price());
+        }
+        BigDecimal directCost = material.add(quotedOtherCosts);
+        return new Economics(revenue, material, directCost, revenue.subtract(directCost));
     }
 
     Review approve(String username, long id) {
@@ -196,7 +215,8 @@ class OrderSelection {
         });
     }
 
-    private void checkMaterials(int kerf, List<ProductEnquiries.Detail> group, List<String> issues, List<RoutedProduction.PackedBar> packing, boolean allowRemnants) {
+    private void checkMaterials(int kerf, List<ProductEnquiries.Detail> group, List<String> issues,
+                                List<RoutedProduction.PackedBar> packing, Map<Long, BigDecimal> materialCost, boolean allowRemnants) {
         var demand = new LinkedHashMap<Material, List<StockCutting.Demand>>();
         long item = 0;
         var pieces = new HashMap<Long, RoutedProduction.Cut>();
@@ -205,11 +225,14 @@ class OrderSelection {
             demand.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new StockCutting.Demand(++item, part.lengthMm(), (int) part.quantity()));
             pieces.put(item, new RoutedProduction.Cut(order.id(), part.code(), part.lengthMm(), (int) part.quantity()));
         }
+        int minimumRemnant = store.profile.remnantMinimum();
         for (var entry : demand.entrySet()) {
             var key = entry.getKey();
             try {
-                var available = store.available(key.code(), key.grade(), key.profile());
-                if (!allowRemnants) available = available.stream().filter(unit -> !unit.remnant()).toList();
+                var stock = store.pricedStock(key.code(), key.grade(), key.profile());
+                var available = stock.stream().map(PricedStock::unit).filter(unit -> allowRemnants || !unit.remnant()).toList();
+                var values = new HashMap<Long, BigDecimal>();
+                stock.forEach(unit -> values.put(unit.unit().id(), unit.cost()));
                 var result = new StockCutting().plan(available, entry.getValue(), kerf, StockCutting.Strategy.BEST_FIT);
                 for (var bar : result.bars()) {
                     var cuts = bar.cuts().entrySet().stream().sorted(Map.Entry.comparingByKey()).map(cut -> {
@@ -217,6 +240,8 @@ class OrderSelection {
                         return new RoutedProduction.Cut(piece.orderId(), piece.component(), piece.length(), cut.getValue());
                     }).toList();
                     packing.add(new RoutedProduction.PackedBar(bar.stockId(), bar.remaining(), cuts));
+                    int reusable = bar.remaining() >= minimumRemnant ? bar.remaining() : 0;
+                    RoutedProduction.allocateMaterial(values.get(bar.stockId()), bar.stockLength(), reusable, cuts, materialCost);
                 }
             } catch (IllegalArgumentException limited) {
                 issues.add(key.code() + " / " + key.grade() + " / " + key.profile() + ". " + limited.getMessage());

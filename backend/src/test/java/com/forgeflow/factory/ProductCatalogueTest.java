@@ -168,7 +168,9 @@ class ProductCatalogueTest {
             "newOrder",Map.of("productRevision",version,"quantity",2,"deliveryDate","2036-01-19","price","5000.00","otherDirectCost","25.00"));
         long scenario=id(send("executive","/sandbox",request).andExpect(status().isCreated())
             .andExpect(jsonPath("$.report.status").value("BEST_VERIFIED_FEASIBLE_CANDIDATE"))
-            .andExpect(jsonPath("$.report.alternatives[0].assessment.knapsack.contributionCents").value(399500)));
+            .andExpect(jsonPath("$.report.alternatives[0].assessment.knapsack.contributionCents").value(399500))
+            .andExpect(jsonPath("$.report.alternatives[0].assessment.economics.materialCost").value(721.80))
+            .andExpect(jsonPath("$.report.alternatives[0].assessment.economics.contribution").value(3993.20)));
         mvc.perform(get("/api/v1/factory/sandbox/"+scenario).with(httpBasic("executive","forgeflow-demo")))
             .andExpect(status().isOk()).andExpect(jsonPath("$.planningVersion").value(planning));
         org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(

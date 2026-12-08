@@ -37,6 +37,13 @@ public class FactoryProfile {
         return jdbc.queryForObject("SELECT MAX(revision) FROM factory_profile_revisions WHERE factory_id=1", Long.class);
     }
 
+    public int remnantMinimum() {
+        return jdbc.queryForObject("""
+            SELECT COALESCE((SELECT remnant_min_mm FROM factory_profile_revisions
+                WHERE factory_id=1 ORDER BY revision DESC FETCH FIRST 1 ROWS ONLY),1) FROM dual
+            """, Integer.class);
+    }
+
     public OperatingContext operatingContext() {
         return jdbc.query("""
             SELECT currency,operating_status,default_operation_minutes,sales_approval_limit,purchase_approval_limit FROM factory_profile_revisions
